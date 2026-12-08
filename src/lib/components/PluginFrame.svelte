@@ -4,6 +4,7 @@
     pluginUrl,
     pluginsPin,
     readBytesRange,
+    readSiblingImage,
     readTextPreview,
     readTextRange,
   } from "$lib/api/fs";
@@ -56,6 +57,7 @@
         readText: readTextPreview,
         readRange: readTextRange,
         readBytes: readBytesRange,
+        readImage: readSiblingImage,
         // A page that floods the bridge is turned off, which also removes its frame.
         abuse: () => {
           pluginNotify(

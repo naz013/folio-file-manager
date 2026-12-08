@@ -622,6 +622,8 @@ export interface Host {
     encoding: string;
     bom: boolean;
   }>;
+  /** A raster image next to a file Folio handed the plugin (inside that file's folder only). */
+  readImage?: (path: string, relative: string) => Promise<{ mime: string; data: Uint8Array }>;
   /** Called once when the page keeps flooding the bridge; the host should remove the plugin. */
   abuse?: () => void;
   now?: () => number;
@@ -649,6 +651,24 @@ const MAX_RANGE = 4 * 1024 * 1024;
 const MAX_BYTES = 1024 * 1024;
 const READS_PER_WINDOW = 20;
 const READ_WINDOW_MS = 10_000;
+
+/** Whether `relative` is a safe relative raster-image path that stays inside a file's folder. */
+function isSafeRelativeImage(relative: unknown): relative is string {
+  if (
+    typeof relative !== "string" ||
+    !relative ||
+    relative.length > 500 ||
+    relative.startsWith("/") ||
+    relative.startsWith("\\") ||
+    relative.includes(":") ||
+    HIDDEN.test(relative)
+  ) {
+    return false;
+  }
+  const parts = relative.split(/[/\\]/).filter((p) => p && p !== ".");
+  if (!parts.length || parts.some((p) => p === "..")) return false;
+  return /\.(png|jpe?g|gif|webp)$/i.test(parts[parts.length - 1]);
+}
 
 /**
  * Answers one plugin's requests. `allow` names the files the plugin was handed (the ones an
@@ -701,7 +721,8 @@ export function createBridge(manifest: Manifest, host: Host) {
       }
       case "read":
       case "readRange":
-      case "readBytes": {
+      case "readBytes":
+      case "readImage": {
         need("read");
         const path = params.path;
         if (
@@ -709,6 +730,23 @@ export function createBridge(manifest: Manifest, host: Host) {
           !runs.some((r) => t - r.at <= RUN_TTL_MS && r.paths.includes(path))
         ) {
           throw new Error("That file was not given to this plugin");
+        }
+        if (call.method === "readImage") {
+          if (!isSafeRelativeImage(params.relative)) {
+            throw new Error("Image path must be a raster image inside the file's folder");
+          }
+          if (!host.readImage) throw new Error("Reading nearby images is not available");
+          while (readStamps.length && t - readStamps[0] > READ_WINDOW_MS) readStamps.shift();
+          if (reading >= MAX_READS_IN_FLIGHT || readStamps.length >= READS_PER_WINDOW) {
+            throw new Error("Too many reads: wait a moment");
+          }
+          readStamps.push(t);
+          reading++;
+          try {
+            return await host.readImage(path, params.relative);
+          } finally {
+            reading--;
+          }
         }
         let encoding: string | undefined;
         if (params.encoding !== undefined && params.encoding !== null) {

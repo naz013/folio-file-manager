@@ -12,6 +12,11 @@
         --hit: color-mix(in srgb, gold 45%, transparent);
         --cur: color-mix(in srgb, orange 75%, transparent);
         --link: light-dark(#0b5cad, #7cb7ff);
+        --tok-kw: light-dark(#7c2d8a, #d896ff);
+        --tok-str: light-dark(#156d38, #7fd89b);
+        --tok-num: light-dark(#9a4c00, #f5b36b);
+        --tok-cm: light-dark(#646b73, #8f98a3);
+        --tok-type: light-dark(#0b5cad, #7cb7ff);
       }
       html,
       body {
@@ -249,6 +254,42 @@
       img {
         max-width: 100%;
       }
+      .tok-kw {
+        color: var(--tok-kw);
+      }
+      .tok-str {
+        color: var(--tok-str);
+      }
+      .tok-num {
+        color: var(--tok-num);
+      }
+      .tok-cm {
+        color: var(--tok-cm);
+        font-style: italic;
+      }
+      .tok-type {
+        color: var(--tok-type);
+      }
+      .fnref {
+        font-size: 0.78em;
+        line-height: 0;
+        margin-left: 1px;
+      }
+      .footnotes {
+        margin-top: 2em;
+        font-size: 0.92em;
+        color: var(--dim);
+      }
+      .footnotes ol {
+        padding-left: 1.5em;
+      }
+      .footnotes li > p {
+        margin: 0.35em 0;
+      }
+      .fnback {
+        margin-left: 6px;
+        text-decoration: none;
+      }
       mark {
         color: inherit;
         background: var(--hit);
@@ -290,6 +331,7 @@
     <div id="top"></div>
     <div id="view" tabindex="0"><p class="msg">Waiting…</p></div>
     <script src="markdown.js"></script>
+    <script src="highlight.js"></script>
     <script src="encoding.js"></script>
     <script>
       // A file's text is untrusted. Nothing from it is ever turned into markup: the tree from
@@ -352,7 +394,21 @@
 
       /** Counts opens: a read that returns after a newer open began is dropped. */
       let generation = 0;
+      let renderSeq = 0;
+      /** Per-file cache of loaded relative images (relative path -> data URL). */
+      const imageCache = new Map();
+      let imageCacheBytes = 0;
+      const MAX_IMAGES = 16;
+      const MAX_IMAGE_CACHE_BYTES = 16 * 1024 * 1024;
+      const MAX_HIGHLIGHT_TOTAL = 128 * 1024;
+      const ALLOWED_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+      let highlightedChars = 0;
+
       async function open(path, same = false) {
+        if (opened !== path) {
+          imageCache.clear();
+          imageCacheBytes = 0;
+        }
         opened = path;
         if (!same) {
           chosen = "";
@@ -393,6 +449,107 @@
       }
 
       const SAFE_IMAGE = /^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/;
+      let fnOrder = [];
+      let fnMap = new Map();
+      let pendingImages = [];
+
+      function scrollToId(targetId) {
+        const lower = targetId.toLowerCase();
+        for (const h of view.querySelectorAll("[id]")) {
+          if (h.id === targetId || h.id === lower) {
+            h.scrollIntoView({ block: "start" });
+            return;
+          }
+        }
+      }
+
+      function makeJump(e, targetId) {
+        e.classList.add("here");
+        e.setAttribute("role", "button");
+        e.tabIndex = 0;
+        const goTarget = () => scrollToId(targetId);
+        e.onclick = goTarget;
+        e.onkeydown = (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            goTarget();
+          }
+        };
+      }
+
+      /** Relative raster image path next to the Markdown file, or null if remote / escaping. */
+      function relativeImagePath(src) {
+        if (!src || src.length > 500) return null;
+        const clean = src.split(/[?#]/)[0];
+        let decoded = clean;
+        try {
+          decoded = decodeURIComponent(clean);
+        } catch {
+          return null;
+        }
+        if (
+          !decoded ||
+          decoded.startsWith("/") ||
+          decoded.startsWith("\\") ||
+          decoded.includes(":") ||
+          /[\x00-\x1f\x7f]/.test(decoded)
+        ) {
+          return null;
+        }
+        const parts = decoded.split(/[/\\]/).filter((p) => p && p !== ".");
+        if (!parts.length || parts.some((p) => p === "..")) return null;
+        if (!/\.(png|jpe?g|gif|webp)$/i.test(parts[parts.length - 1])) return null;
+        return parts.join("/");
+      }
+
+      function bytesToDataUrl(mime, bytes) {
+        if (!ALLOWED_MIMES.has(mime)) return null;
+        const chunk = 0x8000;
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += chunk) {
+          bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+        }
+        return `data:${mime};base64,${btoa(bin)}`;
+      }
+
+      async function loadPendingImages(mine, seq, queue) {
+        for (let i = 0; i < queue.length; i++) {
+          if (mine !== generation || seq !== renderSeq) return;
+          const item = queue[i];
+          if (!item.el.isConnected) continue;
+          let url = imageCache.get(item.relative);
+          if (url === undefined) {
+            if (imageCache.size >= MAX_IMAGES || imageCacheBytes >= MAX_IMAGE_CACHE_BYTES) break;
+            try {
+              const r = await call("readImage", { path: opened, relative: item.relative });
+              if (mine !== generation || seq !== renderSeq) return;
+              const bytes =
+                r && r.data
+                  ? r.data instanceof Uint8Array
+                    ? r.data
+                    : new Uint8Array(r.data)
+                  : null;
+              url = r && r.mime && bytes ? bytesToDataUrl(r.mime, bytes) : null;
+              if (url && imageCacheBytes + url.length > MAX_IMAGE_CACHE_BYTES) {
+                continue;
+              }
+              imageCache.set(item.relative, url || "");
+              if (url) imageCacheBytes += url.length;
+            } catch (e) {
+              if (!/Too many reads/i.test(e && e.message ? e.message : "")) {
+                imageCache.set(item.relative, "");
+              }
+              continue;
+            }
+          }
+          if (!url || !item.el.isConnected) continue;
+          const img = el("img");
+          img.src = url;
+          img.alt = item.alt;
+          if (item.title) img.title = item.title;
+          item.el.replaceWith(img);
+        }
+      }
 
       function inlineTo(parent, nodes) {
         for (const n of nodes) {
@@ -419,24 +576,40 @@
             case "br":
               parent.append(el("br"));
               break;
+            case "fnref": {
+              let entry = fnMap.get(n.id);
+              if (!entry) {
+                entry = { id: n.id, label: n.label, num: fnOrder.length + 1, refs: [] };
+                fnMap.set(n.id, entry);
+                fnOrder.push(entry);
+              }
+              const refId =
+                entry.refs.length === 0
+                  ? `fnref-${entry.num}`
+                  : `fnref-${entry.num}-${entry.refs.length + 1}`;
+              entry.refs.push(refId);
+              const sup = el("sup", "fnref");
+              const btn = el("span", "link", `[${entry.num}]`);
+              btn.id = refId;
+              btn.title = `Footnote ${entry.num}`;
+              makeJump(btn, `fn-${entry.num}`);
+              sup.append(btn);
+              parent.append(sup);
+              break;
+            }
             case "link": {
               // Never an <a>: this page can't open an address, so the address is only shown.
               const e = el("span", "link");
               e.title = n.title ? `${n.title} (${n.href})` : n.href;
               inlineTo(e, n.kids);
               if (n.href.startsWith("#")) {
-                e.classList.add("here");
-                e.onclick = () => {
-                  let id = n.href.slice(1);
-                  try {
-                    id = decodeURIComponent(id);
-                  } catch {
-                    // keep it as written
-                  }
-                  for (const h of view.querySelectorAll("[id]")) {
-                    if (h.id === id.toLowerCase()) h.scrollIntoView({ block: "start" });
-                  }
-                };
+                let id = n.href.slice(1);
+                try {
+                  id = decodeURIComponent(id);
+                } catch {
+                  // keep it as written
+                }
+                makeJump(e, id);
               }
               parent.append(e);
               break;
@@ -446,10 +619,24 @@
                 const img = el("img");
                 img.src = n.src;
                 img.alt = n.alt;
+                if (n.title) img.title = n.title;
                 parent.append(img);
               } else {
-                // An image elsewhere can't be loaded from here.
-                parent.append(el("span", "img", `🖼 ${n.alt || n.src}`));
+                const rel = relativeImagePath(n.src);
+                const cached = rel ? imageCache.get(rel) : undefined;
+                if (cached) {
+                  const img = el("img");
+                  img.src = cached;
+                  img.alt = n.alt;
+                  if (n.title) img.title = n.title;
+                  parent.append(img);
+                } else {
+                  const span = el("span", "img", `🖼 ${n.alt || n.src}`);
+                  if (rel && cached === undefined) {
+                    pendingImages.push({ el: span, relative: rel, alt: n.alt, title: n.title });
+                  }
+                  parent.append(span);
+                }
               }
               break;
             }
@@ -457,7 +644,7 @@
         }
       }
 
-      const inlineOf = (text) => Markdown.inline(text, tree.defs, 0, false);
+      const inlineOf = (text) => Markdown.inline(text, tree.defs, 0, false, tree.footnotes);
 
       function blockTo(parent, b, tight) {
         switch (b.t) {
@@ -482,7 +669,18 @@
           case "code": {
             const pre = el("pre");
             if (b.lang) pre.dataset.lang = b.lang;
-            pre.append(el("code", null, b.text));
+            const code = el("code");
+            if (b.lang && highlightedChars + b.text.length <= MAX_HIGHLIGHT_TOTAL) {
+              highlightedChars += b.text.length;
+              const tokens = Highlight.tokenize(b.text, b.lang);
+              for (const tok of tokens) {
+                if (tok.t) code.append(el("span", `tok-${tok.t}`, tok.v));
+                else code.append(tok.v);
+              }
+            } else {
+              code.textContent = b.text;
+            }
+            pre.append(code);
             parent.append(pre);
             break;
           }
@@ -563,17 +761,47 @@
       }
 
       function render() {
+        const seq = ++renderSeq;
         needle = query.value.toLowerCase();
         shown = query.value;
         const top = $("top");
         top.replaceChildren();
+        pendingImages = [];
         let container;
         if (mode === "doc") {
           slugs = new Map();
+          fnOrder = [];
+          fnMap = new Map();
+          highlightedChars = 0;
           container = el("article");
           container.id = "doc";
           for (const b of tree.blocks) blockTo(container, b, false);
-          if (!tree.blocks.length) container.append(el("p", "msg", "This file is empty."));
+          if (fnOrder.length) {
+            container.append(el("hr"));
+            const sec = el("section", "footnotes");
+            sec.setAttribute("aria-label", "Footnotes");
+            const ol = el("ol");
+            for (const entry of fnOrder) {
+              const def = tree.footnotes.get(entry.id);
+              if (!def) continue;
+              const li = el("li");
+              li.id = `fn-${entry.num}`;
+              for (const k of def.kids) blockTo(li, k, false);
+              const back = el("span", "link fnback", "↩");
+              back.title = "Back to text";
+              back.setAttribute("aria-label", "Back to text");
+              makeJump(back, entry.refs[0]);
+              const last = li.lastElementChild;
+              if (last && last.tagName === "P") last.append(back);
+              else li.append(back);
+              ol.append(li);
+            }
+            sec.append(ol);
+            container.append(sec);
+          }
+          if (!tree.blocks.length && !fnOrder.length) {
+            container.append(el("p", "msg", "This file is empty."));
+          }
         } else {
           container = el("pre", "src", source);
         }
@@ -583,6 +811,9 @@
         view.scrollTop = 0;
         if (hits.length) go(0);
         else status();
+        if (mode === "doc" && pendingImages.length) {
+          loadPendingImages(generation, seq, pendingImages);
+        }
       }
 
       function status() {

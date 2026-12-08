@@ -184,6 +184,7 @@ cut each other off. A preview's page is made when the file is shown and removed 
 | `read`      | `{ path, encoding? }`                 | `read`      | `{ text, truncated, encoding, bom }`; start of a text file          |
 | `readRange` | `{ path, offset, length, encoding? }` | `read`      | `{ text, start, end, size, encoding, bom }`; a piece of a text file |
 | `readBytes` | `{ path, offset, length }`            | `read`      | `{ data, start, end, size }`; a piece of any file, as bytes         |
+| `readImage` | `{ path, relative }`                  | `read`      | `{ mime, data }`; a raster image inside `path`'s folder only        |
 | `notify`    | `{ message }`                         | `notify`    | `null`                                                              |
 
 `read` works only for paths Folio gave the plugin in its last few `action` or `preview` events, for

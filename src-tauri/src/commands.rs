@@ -327,6 +327,19 @@ pub async fn read_bytes_range(
     preview_result(&path, outcome).map(|r| tauri::ipc::Response::new(r.pack()))
 }
 
+/// A raster image next to `path` (or inside a subfolder of its folder) for a preview plugin.
+/// Packed as 1-byte MIME length, MIME UTF-8 bytes, then image bytes. Never leaves `path`'s folder.
+#[tauri::command]
+pub async fn read_sibling_image(path: String, relative: String) -> CmdResult<tauri::ipc::Response> {
+    let file = PathBuf::from(&path);
+    let outcome = slow::PREVIEWS
+        .run(slow::PREVIEW, move || {
+            crate::preview::read_sibling_image(&file, &relative)
+        })
+        .await;
+    preview_result(&path, outcome).map(|r| tauri::ipc::Response::new(r.pack()))
+}
+
 /// The size and EXIF details of a picture, for Quick Look and the inspector: `None` for anything
 /// that can't be read, or that is slow or in the cloud (looking never downloads), because the
 /// details are a courtesy and never an error. The place it was taken is only included when

@@ -3,14 +3,12 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-// The parser is a plain script in the plugin's folder; it is loaded the way a page loads it.
-const file = new URL(
-  "../../src-tauri/resources/plugins/markdown-viewer/markdown.js",
-  import.meta.url,
-);
+// The parser and highlighter are plain scripts in the plugin's folder; loaded as the page loads them.
+const dir = new URL("../../src-tauri/resources/plugins/markdown-viewer/", import.meta.url);
 const ctx = vm.createContext({});
-vm.runInContext(readFileSync(file, "utf8"), ctx);
-const { Markdown } = ctx;
+vm.runInContext(readFileSync(new URL("markdown.js", dir), "utf8"), ctx);
+vm.runInContext(readFileSync(new URL("highlight.js", dir), "utf8"), ctx);
+const { Markdown, Highlight } = ctx;
 
 /** Plain-object copy, so deepEqual doesn't trip over the sandbox's prototypes. */
 const plain = (v) => JSON.parse(JSON.stringify(v));
@@ -239,9 +237,11 @@ test("the Markdown viewer plugin is a valid preview that asks only to read", asy
   assert.deepEqual(r.manifest.permissions, ["read"]);
   const page = readFileSync(new URL("index.html", dir), "utf8");
   assert.match(page, /<script src="markdown\.js"><\/script>/);
+  assert.match(page, /<script src="highlight\.js"><\/script>/);
   // Links are shown, never made into elements that can navigate; nothing is built from markup.
   assert.ok(!/createElement\(["']a["']\)|el\(["']a["']/.test(page), "an anchor element");
   assert.ok(!/\.href\s*=/.test(page), "sets an href");
+  assert.ok(!/\.innerHTML\s*=/.test(page), "uses innerHTML");
 });
 
 test("front matter at the top is shown as metadata, and a rule elsewhere is a rule", () => {
@@ -252,4 +252,78 @@ test("front matter at the top is shown as metadata, and a rule elsewhere is a ru
   // No closing line: it is a rule and then text.
   assert.equal(blocks("---\njust text")[0].t, "hr");
   assert.equal(blocks("intro\n\n---\n\nmore")[1].t, "hr");
+});
+
+test("footnotes parse definitions, continuations, references, and leave undefined refs as text", () => {
+  const md = [
+    "See this[^1] and that[^note] and [^missing].",
+    "",
+    "[^1]: First note.",
+    "    Second line of first note.",
+    "",
+    "    Second paragraph.",
+    "",
+    "[^note]: Has <script>x</script> as plain text.",
+  ].join("\n");
+  const parsed = Markdown.parse(md);
+  assert.deepEqual(plain(parsed.blocks), [
+    { t: "p", text: "See this[^1] and that[^note] and [^missing]." },
+  ]);
+  assert.equal(parsed.footnotes.size, 2);
+  const first = plain(parsed.footnotes.get("1"));
+  assert.equal(first.label, "1");
+  assert.deepEqual(first.kids, [
+    { t: "p", text: "First note.\nSecond line of first note." },
+    { t: "p", text: "Second paragraph." },
+  ]);
+  const nodes = plain(
+    Markdown.inline(parsed.blocks[0].text, parsed.defs, 0, false, parsed.footnotes),
+  );
+  assert.deepEqual(nodes, [
+    text("See this"),
+    { t: "fnref", id: "1", label: "1" },
+    text(" and that"),
+    { t: "fnref", id: "note", label: "note" },
+    text(" and [^missing]."),
+  ]);
+  // Stress: many footnote refs and definitions finish quickly.
+  const t0 = Date.now();
+  const many =
+    Array.from({ length: 500 }, (_, i) => `x[^f${i}]`).join(" ") +
+    "\n\n" +
+    Array.from({ length: 500 }, (_, i) => `[^f${i}]: body ${i}`).join("\n");
+  const big = Markdown.parse(many);
+  assert.equal(big.footnotes.size, 500);
+  Markdown.inline(big.blocks[0].text, big.defs, 0, false, big.footnotes);
+  assert.ok(Date.now() - t0 < 2000);
+});
+
+test("code tokenizer colours common languages, preserves exact text, and handles hostile input", () => {
+  const samples = [
+    ["js", 'const n = 42; // hi\nreturn "ok";'],
+    ["rust", "pub fn add(a: usize) -> usize { a + 1 } // note"],
+    ["python", "def greet(name):\n    # comment\n    return 'hi'"],
+    ["json", '{"key": 123, "ok": true}'],
+    ["html", '<!-- c --><div class="a">hi</div>'],
+    ["css", "/* c */ .x { color: #ff00aa; margin: 12px; }"],
+    ["yaml", 'title: "hello"\ncount: 3\n# comment'],
+    ["sql", "SELECT * FROM files WHERE size > 10 -- big"],
+  ];
+  for (const [lang, code] of samples) {
+    const toks = plain(Highlight.tokenize(code, lang));
+    assert.equal(toks.map((t) => t.v).join(""), code, `round-trip text for ${lang}`);
+    assert.ok(
+      toks.some((t) => t.t !== ""),
+      `expected at least one coloured token for ${lang}`,
+    );
+  }
+  // Unknown language, prototype property names, or over-limit input return plain text safely.
+  for (const badLang of ["unknownlang", "toString", "constructor", "valueOf", "__proto__"]) {
+    assert.deepEqual(plain(Highlight.tokenize("hello", badLang)), [{ t: "", v: "hello" }]);
+  }
+  const huge = "const x = 'a';\n".repeat(6000);
+  const t0 = Date.now();
+  const out = plain(Highlight.tokenize(huge, "js"));
+  assert.equal(out.map((t) => t.v).join(""), huge);
+  assert.ok(Date.now() - t0 < 1000);
 });

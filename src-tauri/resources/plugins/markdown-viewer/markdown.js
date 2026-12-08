@@ -9,6 +9,7 @@
 //          { t: "hr" } { t: "table", align, head, rows }    (text is Markdown for `inline`)
 // Inlines: { t: "text", v } { t: "code", v } { t: "em" | "strong" | "del", kids }
 //          { t: "link", href, title, kids } { t: "img", src, alt, title } { t: "br" }
+//          { t: "fnref", id, label }
 (function (root) {
   const MAX_DEPTH = 16;
   const MAX_INLINE = 20000;
@@ -22,6 +23,7 @@
   const TABLE_SEP = /^ *\|? *:?-+:?(?: *\| *:?-+:?)* *\|? *$/;
   const DEF =
     /^ {0,3}\[([^\]]+)\]:[ ]*<?([^\s>]+)>?(?:[ ]+(?:"([^"]*)"|'([^']*)'|\(([^)]*)\)))?[ ]*$/;
+  const FN_DEF = /^ {0,3}\[\^([^\]\s]+)\]:(?:[ ]+(.*))?$/;
 
   const blank = (s) => /^\s*$/.test(s);
   const indentOf = (s) => /^ */.exec(s)[0].length;
@@ -48,7 +50,8 @@
 
   /** Whether `line` starts something that ends a paragraph. */
   function startsBlock(line) {
-    if (fenceOpen(line) || ATX.test(line) || HR.test(line) || QUOTE.test(line)) return true;
+    if (fenceOpen(line) || ATX.test(line) || HR.test(line) || QUOTE.test(line) || FN_DEF.test(line))
+      return true;
     const m = LIST.exec(line);
     return !!m && m[4] !== "" && (!/\d/.test(m[2][0]) || /^1[.)]$/.test(m[2]));
   }
@@ -60,13 +63,49 @@
     return s.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
   }
 
-  function blocks(ls, depth, defs) {
+  function blocks(ls, depth, defs, footnotes) {
     const out = [];
     let i = 0;
     while (i < ls.length) {
       const line = ls[i];
       if (blank(line)) {
         i++;
+        continue;
+      }
+
+      const fnm = footnotes && FN_DEF.exec(line);
+      if (fnm) {
+        const body = [fnm[2] ?? ""];
+        i++;
+        while (i < ls.length) {
+          const l = ls[i];
+          if (blank(l)) {
+            let k = i;
+            while (k < ls.length && blank(ls[k])) k++;
+            if (k < ls.length && indentOf(ls[k]) >= 2) {
+              for (; i < k; i++) body.push("");
+              continue;
+            }
+            break;
+          }
+          if (indentOf(l) >= 2) {
+            body.push(l.replace(/^ {1,4}/, ""));
+            i++;
+          } else if (!blank(body[body.length - 1]) && !startsBlock(l)) {
+            body.push(l.trim());
+            i++;
+          } else break;
+        }
+        const key = norm(fnm[1]);
+        if (!footnotes.has(key)) {
+          footnotes.set(key, {
+            label: fnm[1],
+            kids:
+              depth < MAX_DEPTH
+                ? blocks(body, depth + 1, defs, footnotes)
+                : [{ t: "p", text: body.join("\n") }],
+          });
+        }
         continue;
       }
 
@@ -116,7 +155,7 @@
           t: "quote",
           kids:
             depth < MAX_DEPTH
-              ? blocks(inner, depth + 1, defs)
+              ? blocks(inner, depth + 1, defs, footnotes)
               : [{ t: "p", text: inner.join("\n") }],
         });
         continue;
@@ -179,7 +218,7 @@
             task,
             kids:
               depth < MAX_DEPTH
-                ? blocks(itemLines, depth + 1, defs)
+                ? blocks(itemLines, depth + 1, defs, footnotes)
                 : [{ t: "p", text: itemLines.join("\n") }],
           });
           // Blank lines, then another item of this list: the list is loose.
@@ -356,7 +395,7 @@
     return -1;
   }
 
-  function inline(s, defs, depth, inLink) {
+  function inline(s, defs, depth, inLink, footnotes) {
     if (depth > 12 || s.length > MAX_INLINE) return [{ t: "text", v: s }];
     const out = [];
     let buf = "";
@@ -412,6 +451,21 @@
         const end = closeBracket(s, open);
         if (end !== -1 && !(inLink && !image)) {
           const label = s.slice(open + 1, end);
+          if (
+            !image &&
+            footnotes &&
+            label.startsWith("^") &&
+            label.length > 1 &&
+            !/\s/.test(label)
+          ) {
+            const fnKey = norm(label.slice(1));
+            if (footnotes.has(fnKey)) {
+              flush();
+              out.push({ t: "fnref", id: fnKey, label: label.slice(1) });
+              i = end + 1;
+              continue;
+            }
+          }
           let target = null;
           let next = end + 1;
           if (s[end + 1] === "(") {
@@ -444,7 +498,7 @@
                     t: "link",
                     href: target.href,
                     title: target.title,
-                    kids: inline(label, defs, depth + 1, true),
+                    kids: inline(label, defs, depth + 1, true, footnotes),
                   },
             );
             i = next;
@@ -516,7 +570,7 @@
             const lead = c.repeat(run - n);
             buf += lead;
             flush();
-            const kids = inline(inner, defs, depth + 1, inLink);
+            const kids = inline(inner, defs, depth + 1, inLink, footnotes);
             if (c === "~") out.push({ t: "del", kids });
             else if (n === 3) out.push({ t: "strong", kids: [{ t: "em", kids }] });
             else out.push({ t: n === 2 ? "strong" : "em", kids });
@@ -548,17 +602,20 @@
           ? n.v
           : n.t === "img"
             ? n.alt
-            : n.kids
-              ? plain(n.kids)
-              : n.t === "br"
-                ? " "
-                : "",
+            : n.t === "fnref"
+              ? `[^${n.label}]`
+              : n.kids
+                ? plain(n.kids)
+                : n.t === "br"
+                  ? " "
+                  : "",
       )
       .join("");
   }
 
   function parse(md) {
     const defs = new Map();
+    const footnotes = new Map();
     const ls = splitLines(md);
     const head = [];
     // Front matter (--- ... ---) at the very top is metadata, not a rule and a heading.
@@ -569,7 +626,7 @@
         ls.splice(0, end + 1);
       }
     }
-    return { blocks: [...head, ...blocks(ls, 0, defs)], defs };
+    return { blocks: [...head, ...blocks(ls, 0, defs, footnotes)], defs, footnotes };
   }
 
   root.Markdown = { parse, inline, plain };

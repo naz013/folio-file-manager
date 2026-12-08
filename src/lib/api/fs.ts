@@ -188,6 +188,22 @@ export async function readBytesRange(
   return { data, start, end: start + data.length, size };
 }
 
+/** A raster image read from the folder of a file a plugin is previewing. */
+export interface SiblingImage {
+  mime: string;
+  data: Uint8Array;
+}
+
+/** The core sends 1 byte for the MIME type's length, its UTF-8 bytes, then the image bytes. */
+export async function readSiblingImage(path: string, relative: string): Promise<SiblingImage> {
+  const buf = await invoke<ArrayBuffer>("read_sibling_image", { path, relative });
+  const bytes = new Uint8Array(buf);
+  const mimeLen = bytes[0] ?? 0;
+  const mime = new TextDecoder().decode(bytes.subarray(1, 1 + mimeLen));
+  const data = bytes.subarray(1 + mimeLen);
+  return { mime, data };
+}
+
 /** An item in the Recycle Bin. */
 export interface BinItem {
   id: string;

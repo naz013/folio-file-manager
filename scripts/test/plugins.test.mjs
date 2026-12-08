@@ -256,6 +256,7 @@ function bridge(perms, extra = {}) {
   const read = [];
   const ranges = [];
   const byteReads = [];
+  const imageReads = [];
   let clock = 0;
   const manifest = parse({ ...good, permissions: perms, actions: [] }).manifest;
   const b = createBridge(manifest, {
@@ -272,10 +273,14 @@ function bridge(perms, extra = {}) {
       byteReads.push([p, offset, length]);
       return { data: new Uint8Array([1, 2, 3]), start: offset, end: offset + 3, size: 100 };
     },
+    readImage: async (p, relative) => {
+      imageReads.push([p, relative]);
+      return { mime: "image/png", data: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) };
+    },
     now: () => clock,
     ...extra,
   });
-  return { b, shown, read, ranges, byteReads, tick: (ms) => (clock += ms) };
+  return { b, shown, read, ranges, byteReads, imageReads, tick: (ms) => (clock += ms) };
 }
 const call = (method, params, id = 1) => ({ folio: 1, id, method, params });
 
@@ -650,4 +655,43 @@ test("readBytes needs read, a handed file, sane numbers, is capped lower than te
     (await lim.b.handle(call("readBytes", { path: "C:\\a", offset: 0, length: 4 }, 99))).error,
     /Too many reads/,
   );
+});
+
+test("readImage needs read, an allowed file, a safe relative raster path, and shares read limits", async () => {
+  const none = bridge([]);
+  none.b.allow(["C:\\docs\\readme.md"]);
+  assert.match(
+    (await none.b.handle(call("readImage", { path: "C:\\docs\\readme.md", relative: "a.png" })))
+      .error,
+    /not given/,
+  );
+
+  const { b, imageReads } = bridge(["read"]);
+  const img = (params) => b.handle(call("readImage", params));
+  assert.match((await img({ path: "C:\\docs\\readme.md", relative: "a.png" })).error, /not given/);
+
+  b.allow(["C:\\docs\\readme.md"]);
+  const ok = await img({ path: "C:\\docs\\readme.md", relative: "img/diagram.png" });
+  assert.equal(ok.error, undefined);
+  assert.equal(ok.result.mime, "image/png");
+  assert.deepEqual(imageReads, [["C:\\docs\\readme.md", "img/diagram.png"]]);
+
+  for (const bad of [
+    "../secret.png",
+    "..\\secret.png",
+    "img/../../secret.png",
+    "/abs.png",
+    "\\abs.png",
+    "C:\\abs.png",
+    "https://example.com/a.png",
+    "notes.txt",
+    "vector.svg",
+    "",
+  ]) {
+    assert.match(
+      (await img({ path: "C:\\docs\\readme.md", relative: bad })).error,
+      /inside the file's folder/,
+      bad,
+    );
+  }
 });

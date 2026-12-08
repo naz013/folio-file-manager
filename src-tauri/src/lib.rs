@@ -338,6 +338,7 @@ pub fn run() {
             commands::read_text_preview,
             commands::read_text_range,
             commands::read_bytes_range,
+            commands::read_sibling_image,
             commands::read_image_info,
             commands::list_archive,
             commands::show_context_menu,

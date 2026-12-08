@@ -358,6 +358,141 @@ fn read_piece(
 
 /// The most one `read_bytes_range` returns.
 pub const BYTES_LIMIT: u64 = 1024 * 1024;
+/// The largest image a preview plugin may read from the previewed file's folder.
+pub const SIBLING_IMAGE_LIMIT: u64 = 5 * 1024 * 1024;
+
+/// A raster image read from the folder of a file a plugin is previewing.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SiblingImage {
+    pub mime: &'static str,
+    pub data: Vec<u8>,
+}
+
+impl SiblingImage {
+    /// What goes to the page: one byte for the MIME type's length, its UTF-8 bytes, then the
+    /// image bytes.
+    pub fn pack(&self) -> Vec<u8> {
+        let mime = self.mime.as_bytes();
+        let len = u8::try_from(mime.len()).unwrap_or(u8::MAX);
+        let mut out = Vec::with_capacity(1 + usize::from(len) + self.data.len());
+        out.push(len);
+        out.extend_from_slice(&mime[..usize::from(len)]);
+        out.extend_from_slice(&self.data);
+        out
+    }
+}
+
+/// Safe raster image types a preview plugin may read from a file's folder (never SVG or arbitrary
+/// files).
+fn safe_image_mime(path: &Path) -> Option<&'static str> {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        _ => None,
+    }
+}
+
+/// Parses a relative image path from a document (such as `diagram.png` or `img/a.webp`),
+/// rejecting anything absolute, with a drive/scheme prefix, control characters, or `..`.
+fn clean_relative_image(relative: &str) -> io::Result<PathBuf> {
+    if relative.is_empty()
+        || relative.len() > 500
+        || relative.starts_with('/')
+        || relative.starts_with('\\')
+        || relative.contains(':')
+        || relative.chars().any(char::is_control)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Path must stay inside the file's folder",
+        ));
+    }
+    let mut out = PathBuf::new();
+    for part in relative.split(['/', '\\']) {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Path must stay inside the file's folder",
+            ));
+        }
+        out.push(part);
+    }
+    if out.as_os_str().is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Path must stay inside the file's folder",
+        ));
+    }
+    Ok(out)
+}
+
+/// Reads a raster image at `relative` inside the folder of `base_file`, and never outside it.
+/// Both the base folder and the resolved target are canonicalized so symlinks or junctions
+/// pointing outside the folder are refused. Cloud-only placeholders are refused without
+/// downloading.
+pub fn read_sibling_image(base_file: &Path, relative: &str) -> io::Result<SiblingImage> {
+    let rel = clean_relative_image(relative)?;
+    let _ = safe_image_mime(&rel).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Only PNG, JPEG, GIF and WebP images can be read",
+        )
+    })?;
+    let parent = base_file
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "File has no parent folder"))?;
+    let canon_dir = fs::canonicalize(parent)?;
+    let canon_target = fs::canonicalize(canon_dir.join(&rel))?;
+    if !canon_target.starts_with(&canon_dir) || canon_target == canon_dir {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Path leaves the file's folder",
+        ));
+    }
+    // Check the canonical target's extension too so a symlink `a.png -> secrets.env` inside the
+    // same folder cannot bypass the image allowlist.
+    let mime = safe_image_mime(&canon_target).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Only PNG, JPEG, GIF and WebP images can be read",
+        )
+    })?;
+    if cloud_only(&canon_target) {
+        return Err(io::Error::other(CLOUD_ONLY));
+    }
+    let file = fs::File::open(&canon_target)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "This is not a file",
+        ));
+    }
+    if meta.len() > SIBLING_IMAGE_LIMIT {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Image is too large",
+        ));
+    }
+    let mut data = Vec::new();
+    file.take(SIBLING_IMAGE_LIMIT + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > SIBLING_IMAGE_LIMIT {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Image is too large",
+        ));
+    }
+    Ok(SiblingImage { mime, data })
+}
 
 /// A piece of a file as bytes, for a viewer of binary files.
 #[derive(Debug, PartialEq, Eq)]
@@ -1030,5 +1165,73 @@ mod tests {
         fs::write(&file, &bytes).unwrap();
         assert!(read_text_range(&file, 0, 4096, None).is_err());
         assert!(read_text_preview(&file, None).is_err());
+    }
+
+    #[test]
+    fn sibling_image_reads_inside_folder_and_refuses_escape_or_non_images() {
+        let outer = tempfile::tempdir().unwrap();
+        let dir = outer.path().join("docs");
+        let sub = dir.join("img");
+        fs::create_dir_all(&sub).unwrap();
+        let doc = dir.join("readme.md");
+        fs::write(&doc, "# hi").unwrap();
+        fs::write(dir.join("diagram.png"), b"\x89PNG\r\n").unwrap();
+        fs::write(sub.join("pic.webp"), b"RIFF").unwrap();
+        fs::write(dir.join("notes.txt"), b"secret").unwrap();
+        fs::write(dir.join("icon.svg"), b"<svg/>").unwrap();
+        fs::write(outer.path().join("outside.png"), b"\x89PNG").unwrap();
+
+        let direct = read_sibling_image(&doc, "diagram.png").unwrap();
+        assert_eq!(direct.mime, "image/png");
+        assert_eq!(direct.data, b"\x89PNG\r\n");
+
+        let nested = read_sibling_image(&doc, "./img/pic.webp").unwrap();
+        assert_eq!(nested.mime, "image/webp");
+        assert_eq!(nested.data, b"RIFF");
+
+        for bad in [
+            "../outside.png",
+            "..\\outside.png",
+            "img/../../outside.png",
+            "/etc/a.png",
+            "\\server\\share\\a.png",
+            "C:\\outside.png",
+            "https://example.com/a.png",
+            "notes.txt",
+            "icon.svg",
+            "",
+            ".",
+        ] {
+            assert!(
+                read_sibling_image(&doc, bad).is_err(),
+                "expected refusal for {bad:?}"
+            );
+        }
+
+        // Pack format: 1-byte mime length, mime bytes, image bytes.
+        let packed = direct.pack();
+        let n = usize::from(packed[0]);
+        assert_eq!(&packed[1..=n], b"image/png");
+        assert_eq!(&packed[1 + n..], b"\x89PNG\r\n");
+
+        // Oversized images are refused.
+        let huge = dir.join("huge.png");
+        fs::File::create(&huge)
+            .unwrap()
+            .set_len(SIBLING_IMAGE_LIMIT + 1)
+            .unwrap();
+        assert!(read_sibling_image(&doc, "huge.png").is_err());
+
+        // Symlinks pointing outside the folder or to non-image files are refused.
+        #[cfg(unix)]
+        let link = |src: &Path, dst: &Path| std::os::unix::fs::symlink(src, dst);
+        #[cfg(windows)]
+        let link = |src: &Path, dst: &Path| std::os::windows::fs::symlink_file(src, dst);
+        if link(&outer.path().join("outside.png"), &dir.join("escape.png")).is_ok() {
+            assert!(read_sibling_image(&doc, "escape.png").is_err());
+        }
+        if link(&dir.join("notes.txt"), &dir.join("sneaky.png")).is_ok() {
+            assert!(read_sibling_image(&doc, "sneaky.png").is_err());
+        }
     }
 }

@@ -13,20 +13,20 @@ Quick Look for Markdown files, drawn safely, with search and a source view. A pl
 
 ## What it shows
 
-- **Rendered**: headings, lists, task lists, tables, code blocks, quotes, emphasis and front matter.
+- **Rendered**: headings, lists, task lists, tables, code blocks with syntax colours, quotes, emphasis, footnotes (with links to the note and back), relative images next to the file, and front matter.
 - **Source**: the file as written.
 - Search (Ctrl+F) with previous and next match.
-- Links are shown with their address but not opened; images are not loaded; any HTML in the file is shown as text.
+- Links are shown with their address but not opened; remote images are not loaded (only raster images inside the file's folder are read); any HTML in the file is shown as text.
 - The encoding of the text, in a menu (Auto, UTF-8, UTF-16 LE or BE, Windows-1252).
 
 ## Limits
 
 - Reads the first 1 MB; a note says how much of the file is shown.
-- Not drawn yet: images next to the file, footnotes and code colours (see issue #123).
+- Relative images are limited to PNG, JPEG, GIF and WebP inside the file's folder (up to 5 MB each, at most 16 images / 16 MB cached per file), and never leave that folder.
 
 ## How it is built
 
-A page (`index.html`), a parser (`markdown.js`, a plain script with its own tests) and `encoding.js`. The parser makes a tree and the page draws it with `createElement` and `textContent`; nothing from the file is ever turned into markup.
+A page (`index.html`), a parser (`markdown.js`, a plain script with its own tests), a small code tokenizer (`highlight.js`) and `encoding.js`. The parser makes a tree and the page draws it with `createElement` and `textContent`; nothing from the file is ever turned into markup.
 
 Source: [`src-tauri/resources/plugins/markdown-viewer/`](../../src-tauri/resources/plugins/markdown-viewer/).
 
