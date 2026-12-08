@@ -68,7 +68,8 @@ its frame to a plugin address either. Never add a plugin address to that policy,
 - **Frame hardening.** `pageDoc` runs a script ahead of the plugin's own that removes Tauri's
   helpers and WebRTC from the frame. Tauri's refusal of a non-local frame stays the first lock;
   this is the second. WebView2 is also started with
-  `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`.
+  `--webrtc-ip-handling-policy=disable_non_proxied_udp` (replacing `--force-webrtc-ip-handling-policy`,
+  which was verified to have no effect in Edge/Chromium).
 - **Previews are limited**: at most 20 file types in all, and none that hold secrets (key stores,
   certificates, `.env`), since a preview reads files without a click.
 - **Bundled plugins.** Plugins can ship in the app's resources (`plugins/` next to the executable).

@@ -35,12 +35,20 @@ pub enum Place {
 /// (`<link rel="dns-prefetch">`, `preconnect`, etc.). Folio's updater runs in Rust and external
 /// links open in the system browser, so `WebView2` never needs external DNS.
 ///
+/// WebRTC flag check (#117, tested in Edge/Chromium against a main-frame `RTCPeerConnection`
+/// with unreachable STUN `stun:192.0.2.1:3478`):
+/// - without flag: 2 UDP `host` candidates gathered;
+/// - `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`: still 2 UDP `host` candidates
+///   (did nothing; removed);
+/// - `--webrtc-ip-handling-policy=disable_non_proxied_udp`: 0 candidates (`host` and `srflx`
+///   suppressed).
+///
 /// Must match `app.windows[0].additionalBrowserArgs` in `src-tauri/tauri.conf.json` (pinned by
 /// `tauri_conf_matches_webview_args`), because `WebView2` initializes its shared browser environment
 /// from the first window's arguments.
 #[cfg(any(windows, test))]
 const WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-    --force-webrtc-ip-handling-policy=disable_non_proxied_udp \
+    --webrtc-ip-handling-policy=disable_non_proxied_udp \
     --host-resolver-rules=\"MAP * ~NOTFOUND,EXCLUDE localhost,EXCLUDE *.localhost,EXCLUDE 127.0.0.1,EXCLUDE [::1]\"";
 
 pub fn open(app: &AppHandle, label: &str, place: &Place) -> tauri::Result<()> {
@@ -177,6 +185,8 @@ mod tests {
             main_args, WEBVIEW_ARGS,
             "main window additionalBrowserArgs in tauri.conf.json must match window::WEBVIEW_ARGS"
         );
+        assert!(WEBVIEW_ARGS.contains("--webrtc-ip-handling-policy=disable_non_proxied_udp"));
+        assert!(!WEBVIEW_ARGS.contains("--force-webrtc-ip-handling-policy"));
         assert!(WEBVIEW_ARGS.contains("--host-resolver-rules=\"MAP * ~NOTFOUND"));
         assert!(WEBVIEW_ARGS.contains("EXCLUDE *.localhost"));
     }
