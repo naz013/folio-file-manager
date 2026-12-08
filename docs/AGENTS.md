@@ -1,39 +1,57 @@
-# Folio — Working with agents
+# Folio — Working with AI agents
 
-How Claude Code splits work on Folio between a **lead** (the main session) and
-**specialist subagents**. Adapted from Anthropic's
+How AI coding agents split work on Folio between a **lead** (the main session) and
+**specialist subagents**. The orchestration model is adapted from
 [multiagent orchestration](https://platform.claude.com/docs/en/managed-agents/multiagent-orchestration)
-guide; the unit of work is always a GitHub issue on the
+principles and works with any AI coding agent (Antigravity, Claude Code, Codex, Copilot, Cursor,
+Gemini CLI, etc.). The unit of work is always a GitHub issue on the
 [Folio Roadmap](https://github.com/users/naz013/projects/3) project.
+
+## Layout and discovery
+
+- `AGENTS.md` — canonical project rules and commands (auto-discovered by Antigravity, Codex,
+  Copilot, Cursor, Gemini CLI, and other agents).
+- `CLAUDE.md` — thin `@AGENTS.md` entry point for Claude Code.
+- `.agents/agents/*.md` — canonical, agent-agnostic specialist role prompts.
+- `.agents/skills/work-issue/SKILL.md` — canonical issue-to-ship workflow skill (auto-discovered
+  by agents supporting the Agent Skills format).
+- `.claude/agents/*.md` and `.claude/skills/work-issue/SKILL.md` — thin Claude Code adapters
+  that supply Claude-specific frontmatter (`tools`, `model`) and delegate to `.agents/`.
 
 ## Roles
 
 | Role       | Who                   | Owns                                                                              |
 | ---------- | --------------------- | --------------------------------------------------------------------------------- |
 | Lead       | main session          | the issue, branch, project status, commits, local merge to `main`, talking to you |
-| Specialist | `.claude/agents/*.md` | one scoped task; reports back, never touches GitHub or git history                |
+| Specialist | `.agents/agents/*.md` | one scoped task; reports back, never touches GitHub or git history                |
 
-Rules taken from the guide:
+Rules:
 
 - **One level deep.** Specialists don't spawn agents. Only the lead delegates.
 - **Predefined over improvised.** Use the specialists below before inventing an ad-hoc
-  agent; they carry the project rules and the right tools and model.
+  agent; they carry the project rules and the right permissions and model tier.
 - **Isolated context, shared workspace.** A specialist sees the repo but not the lead's
-  conversation, so every brief states the issue number, the acceptance criteria it covers
+  conversation, so every brief states the issue number, the acceptance criteria it covers,
   and the files in scope.
 - **Follow up, don't respawn.** After fixing what a reviewer found, send the fixes to the
-  same reviewer (`SendMessage`) so it checks against its earlier findings.
+  same specialist session (e.g., `send_message` / `SendMessage`) so it checks against its
+  earlier findings.
 - **Escalate the risky subset.** Anything that can lose data goes to `safety-reviewer`
-  (Opus), not to the general reviewer.
+  on a high-reasoning model, not to the general reviewer.
+- **Single-agent fallback.** If the host agent does not support subagents, the lead runs
+  each routed specialist's checklist sequentially in a dedicated pass before reporting.
 
 ## Specialists
 
-| Agent             | Model  | Writes code | Use for                                                                       |
-| ----------------- | ------ | ----------- | ----------------------------------------------------------------------------- |
-| `reviewer`        | Sonnet | no          | Final review of every change against CLAUDE.md rules and the issue's criteria |
-| `safety-reviewer` | Opus   | no          | Deletes, moves, overwrites, cleanup, undo journal — ADR 0003                  |
-| `test-writer`     | Sonnet | tests only  | Rust unit/integration tests for acceptance criteria                           |
-| `perf-auditor`    | Sonnet | no          | Checks a change against the PRODUCT.md performance budgets                    |
+| Agent             | Model tier     | Writes code | Use for                                                                       |
+| ----------------- | -------------- | ----------- | ----------------------------------------------------------------------------- |
+| `reviewer`        | standard       | no          | Final review of every change against AGENTS.md rules and the issue's criteria |
+| `safety-reviewer` | high-reasoning | no          | Deletes, moves, overwrites, cleanup, undo journal — ADR 0003                  |
+| `test-writer`     | standard       | tests only  | Rust unit/integration tests for acceptance criteria                           |
+| `perf-auditor`    | standard       | no          | Checks a change against the PRODUCT.md performance budgets                    |
+
+Model tiers map to whatever models the host agent provides (for example, `standard` ->
+Sonnet / Flash / default coding model; `high-reasoning` -> Opus / Pro / top reasoning model).
 
 ## Routing by label
 
@@ -52,7 +70,8 @@ The issue's `area:` labels pick the specialists. `reviewer` runs on every issue.
 
 ## Issue lifecycle
 
-Run it with `/work-issue <number>`.
+Follow `.agents/skills/work-issue/SKILL.md` (or run `/work-issue <number>` where slash commands
+are supported).
 
 1. **Read** the issue: labels, milestone, acceptance criteria, `blocked-by`, sub-issues.
    Stop if a blocker is still open.

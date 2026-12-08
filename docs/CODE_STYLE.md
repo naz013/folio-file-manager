@@ -37,7 +37,7 @@ prose and long string literals are not rewrapped.
   `#[expect(lint, reason = "...")]` — `expect` warns once the lint no longer fires, `allow` doesn't.
   Crate-wide allowances live in `Cargo.toml` with a comment explaining why.
 - **Errors:** library-style modules return `io::Result` or a typed error. Tauri commands return
-  `Result<T, String>` and stay thin: validate, call a module, map the error (CLAUDE.md).
+  `Result<T, String>` and stay thin: validate, call a module, map the error (AGENTS.md).
 - **No panics in app code paths.** `unwrap`/`expect` only for invariants (with a message saying
   why it can't fail) and in tests. Prefer `?`, `ok_or`, `unwrap_or`.
 - **Casts:** use `From`/`TryFrom` instead of `as` when a value could truncate, wrap or lose
@@ -76,7 +76,7 @@ prose and long string literals are not rewrapped.
 - `{@html}` only for trusted constants, with an `eslint-disable-next-line` and a comment.
 - Component file order: `<script module>`, `<script>`, markup, `<style>`.
 - Styles are component-scoped. Colors, radii, shadows and type come from
-  `src/lib/styles/tokens.css` — no hard-coded colors (CLAUDE.md). Sizes taken from the
+  `src/lib/styles/tokens.css` — no hard-coded colors (AGENTS.md). Sizes taken from the
   Penpot design may be literal until a token exists.
 - Accessibility: interactive elements are buttons or have a role, a label and keyboard
   support; svelte-check a11y warnings are fixed, not ignored.
