@@ -2,7 +2,6 @@
   import { onMount } from "svelte";
   import {
     SCAN_CATEGORIES,
-    listDrives,
     onScanDone,
     onScanProgress,
     scanCancel,
@@ -11,9 +10,9 @@
     scanRoots,
     scanSize,
     scanStart,
-    type Drive,
     type SizedDir,
   } from "$lib/api/fs";
+  import { driveSpace } from "$lib/driveSpace.svelte";
   import { formatSize } from "$lib/format";
   import { settings } from "$lib/settings.svelte";
   import { squarify } from "$lib/treemap";
@@ -41,7 +40,7 @@
 
   let dialog: HTMLElement;
 
-  let drives = $state<Drive[]>([]);
+  const drives = $derived(driveSpace.drives);
   /** The drive (or scanned folder) the breakdown is for. */
   let root = $state("");
   /** The folder drilled into, at or below `root`. */
@@ -185,11 +184,11 @@
       if (norm(d.root) === norm(root)) load(dir);
     });
     (async () => {
-      [drives] = await Promise.all([listDrives().catch(() => []), refreshScanned()]);
+      const [list] = await Promise.all([driveSpace.refresh(), refreshScanned()]);
       // A scanned folder holding the current one is the closest; else the drive it is on.
       const inside = scanned.find((r) => norm(start).startsWith(norm(r)));
-      const home = drives.find((d) => norm(start).startsWith(norm(d.path)));
-      pick(inside ?? home?.path ?? drives[0]?.path ?? start);
+      const home = list.find((d) => norm(start).startsWith(norm(d.path)));
+      pick(inside ?? home?.path ?? list[0]?.path ?? start);
     })();
     return () => {
       unlistenProgress.then((u) => u());

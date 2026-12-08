@@ -11,17 +11,16 @@
     cleanupTrashDuplicates,
     cleanupTrashPartials,
     cleanupTrashTemp,
-    listDrives,
     onQueueUpdate,
     parentOf,
     scanRoots,
     type BigFile,
     type DuplicateGroup,
-    type Drive,
     type PartialCopy,
     type TempFile,
     type TempPlace,
   } from "$lib/api/fs";
+  import { driveSpace, driveSpaceChanged } from "$lib/driveSpace.svelte";
   import { formatDate, formatSize } from "$lib/format";
   import {
     CLEANUP_AGES_DAYS,
@@ -68,7 +67,7 @@
   let tempPlaces = $state.raw<TempPlace[]>([]);
   /** False if a place was too big to look through whole. */
   let tempComplete = $state(true);
-  let drives = $state.raw<Drive[]>([]);
+  const drives = $derived(driveSpace.drives);
   let moving = $state(false);
   /** What an empty list of suggestions says, by what was looked for. */
   function nothingFound(): string {
@@ -332,9 +331,7 @@
     for (const key of Object.keys(keep)) delete keep[key];
     for (const key of Object.keys(skipped)) delete skipped[key];
     for (const key of Object.keys(loadedFor)) delete loadedFor[key];
-    listDrives()
-      .then((d) => (drives = d))
-      .catch(() => {});
+    driveSpaceChanged();
     await load();
   }
 
@@ -395,9 +392,7 @@
 
   onMount(() => {
     dialog.focus();
-    listDrives()
-      .then((d) => (drives = d))
-      .catch(() => {});
+    driveSpaceChanged();
     const unlisten = onQueueUpdate((job) => {
       if (!["done", "failed", "cancelled"].includes(job.state)) return;
       ended[job.id] = true;

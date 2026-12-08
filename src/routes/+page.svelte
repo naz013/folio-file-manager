@@ -98,6 +98,7 @@
   } from "$lib/api/fs";
   import { dragScroll, scrollableAxes } from "$lib/autoscroll";
   import { driveSpaceChanged } from "$lib/driveSpace.svelte";
+  import { watchWindowFront } from "$lib/windowFront";
   import { formatSize } from "$lib/format";
   import { editableImage, previewKind } from "$lib/preview";
   import { sizeKey, sortEntries, type SortKey, type SortState } from "$lib/sort";
@@ -2927,6 +2928,11 @@
     }
     const onFocus = () => loadShelf();
     window.addEventListener("focus", onFocus);
+    driveSpaceChanged();
+    const stopWindowFront = watchWindowFront(driveSpaceChanged, {
+      onNativeFocus: (handler) =>
+        getCurrentWindow().onFocusChanged(({ payload }) => handler(payload)),
+    });
     homeDir().then(async (h) => {
       home = h;
       const saved = await windowTabs().catch(() => null);
@@ -2952,6 +2958,7 @@
     });
     return () => {
       stopTheme();
+      stopWindowFront();
       window.removeEventListener("focus", onFocus);
       unlisten.then((u) => u());
       unlistenQueue.then((u) => u());

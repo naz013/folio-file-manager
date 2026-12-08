@@ -3,15 +3,7 @@
   import { binName } from "$lib/shortcuts";
   import { driveSpace } from "$lib/driveSpace.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
-  import {
-    BIN_PATH,
-    TAGS_PATH,
-    joinPath,
-    listDrives,
-    type Drive,
-    type SmartFolder,
-    type Tag,
-  } from "$lib/api/fs";
+  import { BIN_PATH, TAGS_PATH, joinPath, type SmartFolder, type Tag } from "$lib/api/fs";
   import { formatSize } from "$lib/format";
   import { hintFor } from "$lib/shortcuts";
   import { tagColor } from "$lib/tags";
@@ -126,24 +118,7 @@
   } as const;
   const folded = (section: keyof typeof sections) => collapsed.includes(section);
 
-  let drives = $state.raw<Drive[]>([]);
-
-  const refreshDrives = () => {
-    listDrives()
-      .then((d) => (drives = d))
-      .catch(() => {});
-  };
-
-  // Free space changes while the app is open, so look again when the window is back in front.
-  // It also looks again whenever an operation that changes free space has finished.
-  $effect(() => {
-    void driveSpace.stamp;
-    refreshDrives();
-  });
-  $effect(() => {
-    window.addEventListener("focus", refreshDrives);
-    return () => window.removeEventListener("focus", refreshDrives);
-  });
+  const drives = $derived(driveSpace.drives);
 
   const bin = binName();
 </script>
