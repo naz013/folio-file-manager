@@ -6,6 +6,23 @@ export interface SortState {
   desc: boolean;
 }
 
+export const DEFAULT_SORT: SortState = { key: "name", desc: false };
+
+/** Turns a sort state into the short string saved with a tab (e.g. "modified:desc"), or "" for the default. */
+export function formatSort(sort: SortState): string {
+  if (sort.key === DEFAULT_SORT.key && sort.desc === DEFAULT_SORT.desc) return "";
+  return `${sort.key}:${sort.desc ? "desc" : "asc"}`;
+}
+
+/** Reads a saved sort string back into a SortState; anything missing or unknown falls back to the default. */
+export function parseSort(value: string | undefined): SortState {
+  if (!value) return { ...DEFAULT_SORT };
+  const [key, dir] = value.split(":");
+  if (key !== "name" && key !== "modified" && key !== "size") return { ...DEFAULT_SORT };
+  if (dir !== "asc" && dir !== "desc") return { ...DEFAULT_SORT };
+  return { key, desc: dir === "desc" };
+}
+
 export const SORT_HEADERS: [SortKey, string][] = [
   ["name", "Name"],
   ["modified", "Date modified"],

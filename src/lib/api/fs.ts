@@ -699,11 +699,18 @@ export interface WindowTabs {
   views?: string[];
   /** Each tab's collapsed sidebar sections, comma separated, in tab order. */
   collapsed?: string[];
+  /** Each tab's sort order (e.g. "modified:desc"), in tab order; "" (or absent) is the default. */
+  sorts?: string[];
 }
 
 export const windowTabs = () => invoke<WindowTabs | null>("window_tabs");
-export const saveTabs = (tabs: string[], active: number, views: string[], collapsed: string[]) =>
-  invoke<void>("save_tabs", { tabs, active, views, collapsed });
+export const saveTabs = (
+  tabs: string[],
+  active: number,
+  views: string[],
+  collapsed: string[],
+  sorts: string[],
+) => invoke<void>("save_tabs", { tabs, active, views, collapsed, sorts });
 
 /** Opens a new window showing `tabs`, its top-left corner at logical screen position (x, y). */
 export const openWindow = (tabs: WindowTabs, x: number, y: number) =>

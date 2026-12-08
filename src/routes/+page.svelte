@@ -101,7 +101,15 @@
   import { watchWindowFront } from "$lib/windowFront";
   import { formatSize } from "$lib/format";
   import { editableImage, previewKind } from "$lib/preview";
-  import { sizeKey, sortEntries, type SortKey, type SortState } from "$lib/sort";
+  import {
+    DEFAULT_SORT,
+    formatSort,
+    parseSort,
+    sizeKey,
+    sortEntries,
+    type SortKey,
+    type SortState,
+  } from "$lib/sort";
   import {
     binName,
     forSystem,
@@ -239,6 +247,8 @@
     view: View | null;
     /** The sidebar sections this tab has folded away. */
     collapsed: string[];
+    /** How this tab orders its list. */
+    sort: SortState;
   }
   interface TabMemory {
     back: string[];
@@ -287,6 +297,7 @@
   let tabPaths = $derived(tabs.map((t) => t.path));
   let tabViews = $derived(tabs.map((t) => t.view ?? ""));
   let tabCollapsed = $derived(tabs.map((t) => t.collapsed.join(",")));
+  let tabSorts = $derived(tabs.map((t) => formatSort(t.sort)));
   let tabList = $derived(tabs.map((t, i) => ({ id: t.id, title: folderName(tabPaths[i]) })));
 
   const selection = new SvelteSet<string>();
@@ -512,8 +523,8 @@
   const noFolder = $derived(!!resultView || !!search || place !== null);
   /** The last real folder a tab showed, for Storage to open on. */
   let lastFolder = $state("");
-  /** The list's order, set from the column headers. */
-  let sort = $state<SortState>({ key: "name", desc: false });
+  /** The list's order, set from the column headers; remembered per tab. */
+  let sort = $derived<SortState>(tabs[active]?.sort ?? DEFAULT_SORT);
   /** Sizes of the folders shown, from the scan cache; empty where nothing was scanned. */
   let folderSizes = $state<Record<string, number>>({});
   let visible = $derived(
@@ -538,8 +549,13 @@
 
   /** Clicking a header sorts by it; clicking it again reverses the order. */
   function sortBy(key: SortKey) {
+    const tab = tabs[active];
+    if (!tab) return;
     keepCursor(() => {
-      sort = { key, desc: sort.key === key ? !sort.desc : key === "modified" || key === "size" };
+      tab.sort = {
+        key,
+        desc: tab.sort.key === key ? !tab.sort.desc : key === "modified" || key === "size",
+      };
     });
   }
 
@@ -748,11 +764,17 @@
 
   // ---- Tabs ----
 
-  const newTab = (p: string, view: View | null = null, collapsed: string[] = []): Tab => ({
+  const newTab = (
+    p: string,
+    view: View | null = null,
+    collapsed: string[] = [],
+    sort: SortState = { ...DEFAULT_SORT },
+  ): Tab => ({
     id: nextTabId++,
     path: p,
     view,
     collapsed,
+    sort,
   });
 
   /** Remembers the live page state of the active tab before another tab takes over. */
@@ -860,6 +882,7 @@
           active: 0,
           views: [tabs[index].view ?? ""],
           collapsed: [tabs[index].collapsed.join(",")],
+          sorts: [formatSort(tabs[index].sort)],
         },
         x,
         y,
@@ -882,9 +905,10 @@
     index = active,
     views = tabViews,
     collapsed = tabCollapsed,
+    sorts = tabSorts,
   ) {
     clearTimeout(saveTimer);
-    return saveTabs(paths, Math.max(index, 0), views, collapsed).catch((e) =>
+    return saveTabs(paths, Math.max(index, 0), views, collapsed, sorts).catch((e) =>
       console.warn("saving tabs failed", e),
     );
   }
@@ -904,8 +928,9 @@
     const index = active;
     const views = tabViews;
     const collapsed = tabCollapsed;
+    const sorts = tabSorts;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => persistTabs(paths, index, views, collapsed), 300);
+    saveTimer = setTimeout(() => persistTabs(paths, index, views, collapsed, sorts), 300);
   });
 
   /** Open `dir` and put the selection on `item` in it, or on its first item if there is none. */
@@ -2938,7 +2963,12 @@
       const saved = await windowTabs().catch(() => null);
       tabs = saved
         ? saved.tabs.map((p, i) =>
-            newTab(p, asView(saved.views?.[i]), saved.collapsed?.[i]?.split(",").filter(Boolean)),
+            newTab(
+              p,
+              asView(saved.views?.[i]),
+              saved.collapsed?.[i]?.split(",").filter(Boolean),
+              parseSort(saved.sorts?.[i]),
+            ),
           )
         : [newTab(startPath(h))];
       await activate(saved?.active ?? 0);

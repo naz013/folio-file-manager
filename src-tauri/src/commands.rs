@@ -122,6 +122,7 @@ pub async fn save_tabs(
     active: usize,
     views: Vec<String>,
     collapsed: Vec<String>,
+    sorts: Vec<String>,
 ) -> CmdResult<()> {
     let label = window.label().to_owned();
     blocking(move || {
@@ -132,6 +133,7 @@ pub async fn save_tabs(
                 active,
                 views,
                 collapsed,
+                sorts,
             },
         );
         Ok(())

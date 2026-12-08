@@ -24,32 +24,44 @@ pub struct WindowTabs {
     /// means none are collapsed.
     #[serde(default)]
     pub collapsed: Vec<String>,
+    /// Each tab's sort order (e.g. "modified:desc"), in tab order; "" or absent means the
+    /// default (name ascending).
+    #[serde(default)]
+    pub sorts: Vec<String>,
 }
 
 impl WindowTabs {
     /// Drops empty paths and clamps `active`; `None` when nothing is left.
     fn sanitized(mut self) -> Option<Self> {
-        // Each tab keeps its view and its collapsed sections when the empty ones are dropped.
+        // Each tab keeps its view, collapsed sections and sort when the empty ones are dropped.
         let had_views = !self.views.is_empty();
         let had_collapsed = !self.collapsed.is_empty();
+        let had_sorts = !self.sorts.is_empty();
         let mut views = std::mem::take(&mut self.views).into_iter();
         let mut collapsed = std::mem::take(&mut self.collapsed).into_iter();
+        let mut sorts = std::mem::take(&mut self.sorts).into_iter();
         let mut kept = Vec::new();
         for tab in std::mem::take(&mut self.tabs) {
             let view = views.next().unwrap_or_default();
             let fold = collapsed.next().unwrap_or_default();
+            let sort = sorts.next().unwrap_or_default();
             if !tab.is_empty() {
-                kept.push((tab, view, fold));
+                kept.push((tab, view, fold, sort));
             }
         }
-        self.tabs = kept.iter().map(|(t, _, _)| t.clone()).collect();
+        self.tabs = kept.iter().map(|(t, _, _, _)| t.clone()).collect();
         self.views = if had_views {
-            kept.iter().map(|(_, v, _)| v.clone()).collect()
+            kept.iter().map(|(_, v, _, _)| v.clone()).collect()
         } else {
             Vec::new()
         };
         self.collapsed = if had_collapsed {
-            kept.into_iter().map(|(_, _, c)| c).collect()
+            kept.iter().map(|(_, _, c, _)| c.clone()).collect()
+        } else {
+            Vec::new()
+        };
+        self.sorts = if had_sorts {
+            kept.into_iter().map(|(_, _, _, s)| s).collect()
         } else {
             Vec::new()
         };
@@ -346,6 +358,7 @@ mod tests {
             active,
             views: Vec::new(),
             collapsed: Vec::new(),
+            sorts: Vec::new(),
         }
     }
 
@@ -356,16 +369,19 @@ mod tests {
             active: 2,
             views: vec!["list".into(), "grid".into(), "grid".into()],
             collapsed: vec!["tags".into(), String::new(), "drives,tags".into()],
+            sorts: vec!["modified:desc".into(), "size:asc".into(), String::new()],
         }
         .sanitized()
         .unwrap();
         assert_eq!(kept.tabs, ["a", "c"]);
         assert_eq!(kept.views, ["list", "grid"]);
         assert_eq!(kept.collapsed, ["tags", "drives,tags"]);
+        assert_eq!(kept.sorts, ["modified:desc", ""]);
         // A session file from before views were saved still loads.
         let old: WindowTabs = serde_json::from_str(r#"{"tabs":["x"],"active":0}"#).unwrap();
         assert_eq!(old.views, Vec::<String>::new());
         assert_eq!(old.collapsed, Vec::<String>::new());
+        assert_eq!(old.sorts, Vec::<String>::new());
     }
 
     fn temp_session() -> (tempfile::TempDir, PathBuf, Session) {
