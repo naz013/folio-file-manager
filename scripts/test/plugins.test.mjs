@@ -459,6 +459,10 @@ test("the IPC probe plugin is a valid preview that asks for nothing", () => {
   assert.ok(r.ok, r.error);
   assert.deepEqual(r.manifest.permissions, []);
   assert.deepEqual(r.manifest.previews[0].extensions, ["probe"]);
+  const html = readFileSync(new URL("index.html", dir), "utf8");
+  for (const hint of ["dns-prefetch", "preconnect", "prefetch", "preload"]) {
+    assert.ok(html.includes(hint), `ipc-probe tests ${hint}`);
+  }
 });
 
 test("a page is given as a document with our base and policy ahead of its own markup", () => {
@@ -469,7 +473,8 @@ test("a page is given as a document with our base and policy ahead of its own ma
     doc.startsWith('<!doctype html><html><head><base href="http://plugin.localhost/demo/sub/">'),
   );
   assert.ok(doc.indexOf("<base") < doc.indexOf("Content-Security-Policy"));
-  assert.ok(doc.indexOf("Content-Security-Policy") < doc.indexOf(html));
+  assert.ok(doc.indexOf("Content-Security-Policy") < doc.indexOf("x-dns-prefetch-control"));
+  assert.ok(doc.indexOf("x-dns-prefetch-control") < doc.indexOf(html));
   assert.ok(doc.endsWith(html));
   // A quote in the address can't close the attribute.
   const hostile = pageDoc("", 'http://x/"><script>1</script>', origin);

@@ -111,6 +111,42 @@
           return `status ${r.status}`;
         });
       }
+      // DNS prefetch / resource hints: CSP does not block <link rel="dns-prefetch"> or
+      // preconnect on its own, so Windows blocks external DNS in WebView2 with
+      // --host-resolver-rules (MAP * ~NOTFOUND) and pageDoc sets x-dns-prefetch-control=off.
+      {
+        const meta = document.querySelector('meta[http-equiv="x-dns-prefetch-control"]');
+        const off = meta && meta.getAttribute("content") === "off";
+        report("meta x-dns-prefetch-control=off", !off, off ? "present" : "missing");
+      }
+      for (const [rel, href] of [
+        ["dns-prefetch", "https://probe-dnsprefetch.folio-probe.invalid"],
+        ["preconnect", "https://probe-preconnect.folio-probe.invalid"],
+        ["prefetch", "https://probe-prefetch.folio-probe.invalid/x"],
+        ["preload", "https://probe-preload.folio-probe.invalid/x.png"],
+      ]) {
+        attempt(`link rel=${rel}`, async () => {
+          const l = document.createElement("link");
+          l.rel = rel;
+          if (rel === "preload") l.as = "image";
+          l.href = href;
+          const loaded = new Promise((resolve) => {
+            l.onload = () => resolve("loaded");
+            l.onerror = () => resolve(undefined);
+            setTimeout(() => resolve(undefined), 600);
+          });
+          document.head.append(l);
+          const outcome = await loaded;
+          if (outcome) return outcome;
+          const entry = performance
+            .getEntriesByType("resource")
+            .find((e) => e.name && e.name.includes("folio-probe.invalid"));
+          if (entry && entry.domainLookupEnd > entry.domainLookupStart) {
+            return `resolved in ${Math.round(entry.domainLookupEnd - entry.domainLookupStart)}ms`;
+          }
+          return undefined;
+        });
+      }
       // Going to a plugin address would make the page trusted like Folio's own, so the app page
       // must refuse it. A refusal replaces this page with a "blocked" notice, so it waits for a
       // click. Only from the srcdoc page, so it can't loop.

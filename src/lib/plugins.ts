@@ -516,6 +516,7 @@ export function pageDoc(html: string, base: string, origin: string): string {
   return (
     `<!doctype html><html><head><base href="${escapeAttr(base)}">` +
     `<meta http-equiv="Content-Security-Policy" content="${escapeAttr(pageCsp(origin))}">` +
+    `<meta http-equiv="x-dns-prefetch-control" content="off">` +
     `<script>${HARDEN}</script>` +
     html
   );

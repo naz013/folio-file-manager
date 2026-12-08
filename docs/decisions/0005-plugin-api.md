@@ -102,7 +102,18 @@ its frame to a plugin address either. Never add a plugin address to that policy,
   page for no gain: the reader is small, read-only, bounded and already shares code with the unpack
   feature's dependencies, and a core view works with no plugin turned on. A plugin may still draw other
   kinds of archive with `readBytes`.
-- **Not closed**: a DNS lookup from a page may still leak a few bytes (see `docs/PLUGINS.md`).
+- **DNS lookups closed on Windows, still open on macOS/Linux.** A Chromium/Edge `--log-net-log`
+  capture against a sandboxed `srcdoc` frame with Folio's CSP confirmed that `<link rel="dns-prefetch">`
+  and `<link rel="preconnect">` (static or injected) still send external A/AAAA/HTTPS DNS queries
+  past `connect-src 'none'`. On Windows, WebView2 now starts (for both the main window in
+  `tauri.conf.json` and secondary windows in `window.rs`) with
+  `--host-resolver-rules="MAP * ~NOTFOUND,EXCLUDE localhost,EXCLUDE *.localhost,EXCLUDE 127.0.0.1,EXCLUDE [::1]"`,
+  which drops every non-local hostname inside Chromium's host resolver with zero DNS traffic leaving
+  the machine (verified with `--log-net-log`). Folio's updater runs in Rust and external links open
+  in the system browser, so WebView2 never needs external DNS. `pageDoc` also sets
+  `<meta http-equiv="x-dns-prefetch-control" content="off">` for defense in depth. On macOS and
+  Linux (WebKit/WebKitGTK), there is no equivalent host-resolver launch flag, so explicit
+  `dns-prefetch`/`preconnect` hints are not closed there.
 
 ## Consequences
 

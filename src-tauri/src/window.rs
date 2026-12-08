@@ -29,12 +29,19 @@ pub enum Place {
     Saved(Geometry),
 }
 
-/// What `WebView2` is started with: the defaults wry would pass, and no WebRTC traffic that
-/// doesn't go through a proxy. A plugin page can't open a connection (its policy forbids it),
-/// but WebRTC's STUN/TURN lookups ignore that policy and could carry data out in a request.
-#[cfg(windows)]
+/// What `WebView2` is started with: the defaults wry would pass, no WebRTC traffic that doesn't
+/// go through a proxy, and host-resolver rules that refuse every hostname except `localhost`,
+/// `*.localhost`, and loopback so a sandboxed plugin page cannot leak bytes via DNS hints
+/// (`<link rel="dns-prefetch">`, `preconnect`, etc.). Folio's updater runs in Rust and external
+/// links open in the system browser, so `WebView2` never needs external DNS.
+///
+/// Must match `app.windows[0].additionalBrowserArgs` in `src-tauri/tauri.conf.json` (pinned by
+/// `tauri_conf_matches_webview_args`), because `WebView2` initializes its shared browser environment
+/// from the first window's arguments.
+#[cfg(any(windows, test))]
 const WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-    --force-webrtc-ip-handling-policy=disable_non_proxied_udp";
+    --force-webrtc-ip-handling-policy=disable_non_proxied_udp \
+    --host-resolver-rules=\"MAP * ~NOTFOUND,EXCLUDE localhost,EXCLUDE *.localhost,EXCLUDE 127.0.0.1,EXCLUDE [::1]\"";
 
 pub fn open(app: &AppHandle, label: &str, place: &Place) -> tauri::Result<()> {
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
@@ -153,4 +160,24 @@ fn current(window: &Window, session: &Session) -> Option<Geometry> {
         height: size.height,
         maximized,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WEBVIEW_ARGS;
+
+    #[test]
+    fn tauri_conf_matches_webview_args() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let main_args = conf["app"]["windows"][0]["additionalBrowserArgs"]
+            .as_str()
+            .expect("main window must set additionalBrowserArgs");
+        assert_eq!(
+            main_args, WEBVIEW_ARGS,
+            "main window additionalBrowserArgs in tauri.conf.json must match window::WEBVIEW_ARGS"
+        );
+        assert!(WEBVIEW_ARGS.contains("--host-resolver-rules=\"MAP * ~NOTFOUND"));
+        assert!(WEBVIEW_ARGS.contains("EXCLUDE *.localhost"));
+    }
 }

@@ -142,11 +142,14 @@ manifest, shown as plain text. The bar is a labelled group for screen readers.
 The page runs in an iframe with `sandbox="allow-scripts"` and nothing more. It has no cookies or
 storage and no access to Folio's page, cannot open windows, submit forms or navigate away, and
 its requests for scripts, data, images, fonts and frames are blocked except for its own files
-(`connect-src 'none'`; images and fonts from itself or `data:`). This stops it from sending what
-it reads to a server in the usual ways, but it is **not a guarantee**: the webview may still let a
-page leak a few bytes through a side channel such as a DNS lookup. WebRTC, which could carry data
-out past that policy, is removed from the page and switched off for direct connections in the
-webview. Allow `read` only for plugins you trust. Its files come from its folder only, and only these types: `html`, `htm`,
+(`connect-src 'none'`; images and fonts from itself or `data:`). On Windows, WebView2 is also
+started with `--host-resolver-rules="MAP * ~NOTFOUND,EXCLUDE localhost,EXCLUDE *.localhost,EXCLUDE 127.0.0.1,EXCLUDE [::1]"`
+so external DNS lookups (including `<link rel="dns-prefetch">` and `preconnect` hints, which bypass
+`connect-src 'none'`) never leave the machine, and every plugin document sets
+`<meta http-equiv="x-dns-prefetch-control" content="off">`. On macOS and Linux, WebKit has no
+equivalent launch flag, so explicit DNS hints remain a small side channel there. WebRTC, which could
+carry data out past the policy, is removed from the page and switched off for direct connections in
+WebView2. Allow `read` only for plugins you trust. Its files come from its folder only, and only these types: `html`, `htm`,
 `js`, `mjs`, `css`, `json`, `txt`, `md`, `svg`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `woff2`, up to
 5 MB each. All plugins are served from one address, so a plugin's page can load another plugin's scripts and
 images; nothing a plugin holds is secret from another one that is on. Anything it needs from Folio
