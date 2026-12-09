@@ -32,7 +32,7 @@ pub fn place(
     ))
 }
 
-pub use platform::{copy_file, file_id, rename};
+pub use platform::{copy_file, file_id, file_id_of, rename};
 
 /// True when `a` and `b` name the same file or folder (links not followed), such as
 /// `readme.md` and `README.md` on a case-insensitive volume.
@@ -148,6 +148,11 @@ mod platform {
             // Folders need backup semantics; the reparse flag opens a link itself.
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
             .open(path)?;
+        file_id_of(&file)
+    }
+
+    /// Volume serial number and file index of an already-open file handle.
+    pub fn file_id_of(file: &fs::File) -> io::Result<(u64, u128)> {
         let handle = HANDLE(file.as_raw_handle());
         let mut id = FILE_ID_INFO::default();
         #[expect(clippy::cast_possible_truncation, reason = "FILE_ID_INFO is 24 bytes")]
@@ -288,6 +293,12 @@ mod platform {
     /// Device and inode of what `path` names; links aren't followed.
     pub fn file_id(path: &Path) -> io::Result<(u64, u128)> {
         let meta = fs::symlink_metadata(path)?;
+        Ok((meta.dev(), u128::from(meta.ino())))
+    }
+
+    /// Device and inode of an already-open file handle.
+    pub fn file_id_of(file: &File) -> io::Result<(u64, u128)> {
+        let meta = file.metadata()?;
         Ok((meta.dev(), u128::from(meta.ino())))
     }
 
