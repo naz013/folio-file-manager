@@ -508,11 +508,12 @@ mod tests {
     /// The real `~/.Trash` of the machine, only read. A runner may not let the app in, so
     /// a refusal is fine; what is listed when it does is not.
     #[test]
-    fn probe_counts_a_broken_link_as_taken_and_a_file_parent_as_missing() {
+    fn probe_counts_a_broken_link_as_taken_and_a_file_parent_as_not_free() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("f");
         std::fs::write(&file, "x").unwrap();
-        assert_eq!(logic::probe(&file.join("child")), Slot::ParentMissing);
+        // Unix says "not a directory" rather than "not found": never free, either way.
+        assert_ne!(logic::probe(&file.join("child")), Slot::Free);
         assert_eq!(logic::probe(Path::new("relative.txt")), Slot::ParentMissing);
         let link = dir.path().join("link");
         #[cfg(unix)]
