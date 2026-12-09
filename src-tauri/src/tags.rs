@@ -286,8 +286,7 @@ impl Tags {
                 items: r.get(3)?,
             })
         })
-        .map(|rows| rows.filter_map(Result::ok).collect())
-        .unwrap_or_default()
+        .map_or_default(|rows| rows.filter_map(Result::ok).collect())
     }
 
     /// Adds a named tag, optionally with one of the seven colours.
@@ -416,7 +415,7 @@ impl Tags {
                 )
                 .map_err(|e| e.to_string())?;
             } else {
-                let dir = path.parent().map(key).unwrap_or_default();
+                let dir = path.parent().map_or_default(key);
                 tx.execute(
                     "INSERT INTO files (identity, path, norm, dir) VALUES (?1, ?2, ?3, ?4)
                      ON CONFLICT(identity) DO UPDATE SET path = ?2, norm = ?3, dir = ?4",
@@ -447,8 +446,7 @@ impl Tags {
                 return Vec::new();
             };
             stmt.query_map(params![key(dir)], |r| Ok((r.get(0)?, r.get(1)?)))
-                .map(|rows| rows.filter_map(Result::ok).collect())
-                .unwrap_or_default()
+                .map_or_default(|rows| rows.filter_map(Result::ok).collect())
         };
         let mut out: BTreeMap<String, Vec<i64>> = BTreeMap::new();
         for (identity, path) in rows {
@@ -476,8 +474,7 @@ impl Tags {
                 return Vec::new();
             };
             stmt.query_map(params![tag], |r| Ok((r.get(0)?, r.get(1)?)))
-                .map(|rows| rows.filter_map(Result::ok).collect())
-                .unwrap_or_default()
+                .map_or_default(|rows| rows.filter_map(Result::ok).collect())
         };
         let mut found: Vec<(PathBuf, Entry, Vec<i64>)> = rows
             .into_iter()
@@ -629,7 +626,7 @@ impl Tags {
             if wanted.is_empty() {
                 continue;
             }
-            let dir = path.parent().map(key).unwrap_or_default();
+            let dir = path.parent().map_or_default(key);
             tx.execute(
                 "INSERT INTO files (identity, path, norm, dir) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(identity) DO UPDATE SET path = ?2, norm = ?3, dir = ?4",
@@ -660,8 +657,7 @@ impl Tags {
             return Vec::new();
         };
         stmt.query_map(params![identity], |r| r.get(0))
-            .map(|rows| rows.filter_map(Result::ok).collect())
-            .unwrap_or_default()
+            .map_or_default(|rows| rows.filter_map(Result::ok).collect())
     }
 
     /// `from` was renamed or moved to `to`: what was tagged there, or inside it, is now at
@@ -715,8 +711,7 @@ fn relocate(tx: &rusqlite::Transaction<'_>, from: &Path, to: &Path) {
         .query_map(params![from_key, inside, above], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })
-        .map(|rows| rows.filter_map(Result::ok).collect())
-        .unwrap_or_default();
+        .map_or_default(|rows| rows.filter_map(Result::ok).collect());
     drop(stmt);
     for (identity, old, old_norm) in rows {
         let new = if old_norm == from_key {
@@ -727,7 +722,7 @@ fn relocate(tx: &rusqlite::Transaction<'_>, from: &Path, to: &Path) {
             format!("{}{sep}{rest}", to_text.trim_end_matches(['\\', '/']))
         };
         let new_path = PathBuf::from(&new);
-        let dir = new_path.parent().map(key).unwrap_or_default();
+        let dir = new_path.parent().map_or_default(key);
         let _ = tx.execute(
             "UPDATE files SET path = ?2, norm = ?3, dir = ?4 WHERE identity = ?1",
             params![identity, new, key(&new_path), dir],

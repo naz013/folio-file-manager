@@ -197,7 +197,7 @@ pub fn screen_with(
         taken: HashMap::new(),
     };
     for path in targets {
-        let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let folder = path.parent().map_or_default(Path::to_path_buf);
         let here = folders.entry(folder.clone()).or_insert_with(|| Folder {
             key: key_of(&path),
             // Where the shell will find it: links followed, short names spelled out.
@@ -246,7 +246,7 @@ pub fn fits_in_bin_with(
     key_of: impl Fn(&Path) -> String,
     room_of: impl Fn(&Path) -> Option<u64>,
 ) -> bool {
-    let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let folder = path.parent().map_or_default(Path::to_path_buf);
     let real = std::fs::canonicalize(&folder).ok();
     if is_in_bin(path, real.as_deref()) {
         return false;

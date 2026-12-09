@@ -387,8 +387,7 @@ impl SiblingImage {
 fn safe_image_mime(path: &Path) -> Option<&'static str> {
     let ext = path
         .extension()
-        .map(|e| e.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
+        .map_or_default(|e| e.to_string_lossy().to_ascii_lowercase());
     match ext.as_str() {
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),
@@ -545,8 +544,7 @@ pub fn read_bytes_range(path: &Path, offset: u64, length: u64) -> io::Result<Byt
 fn content_type(path: &Path) -> &'static str {
     let ext = path
         .extension()
-        .map(|e| e.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
+        .map_or_default(|e| e.to_string_lossy().to_ascii_lowercase());
     match ext.as_str() {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",

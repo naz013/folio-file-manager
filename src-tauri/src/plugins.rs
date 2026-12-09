@@ -98,7 +98,7 @@ impl PluginsDir {
 
     /// Every plugin to offer: the person's, and the bundled ones they haven't replaced.
     pub fn list_all(&self) -> Vec<Found> {
-        let mut all = self.path.as_deref().map(list).unwrap_or_default();
+        let mut all = self.path.as_deref().map_or_default(list);
         if let Some(bundled) = self.bundled.as_deref() {
             all.extend(list(bundled).into_iter().filter_map(|f| {
                 let replaced = self

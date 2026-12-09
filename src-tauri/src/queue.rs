@@ -949,9 +949,7 @@ mod tests {
             Box::new(|progress| {
                 // Thread-local progress scope must belong to this job, not the panicked one.
                 progress.add_bytes(42);
-                let current_bytes = crate::ops::progress::current()
-                    .map(|p| p.bytes())
-                    .unwrap_or_default();
+                let current_bytes = crate::ops::progress::current().map_or_default(|p| p.bytes());
                 Ok(Value::from(current_bytes))
             }),
         );

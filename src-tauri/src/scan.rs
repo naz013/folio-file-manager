@@ -61,8 +61,7 @@ pub const CATEGORIES: [&str; 7] = [
 pub(crate) fn category(name: &std::ffi::OsStr) -> usize {
     let ext = Path::new(name)
         .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
+        .map_or_default(|e| e.to_string_lossy().to_lowercase());
     match ext.as_str() {
         "doc" | "docx" | "odt" | "rtf" | "txt" | "md" | "pdf" | "xls" | "xlsx" | "ods" | "csv"
         | "ppt" | "pptx" | "odp" | "epub" => 0,

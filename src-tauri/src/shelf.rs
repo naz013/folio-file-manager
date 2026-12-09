@@ -73,8 +73,7 @@ impl Shelf {
                 return Vec::new();
             };
             stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-                .map(|rows| rows.filter_map(Result::ok).collect())
-                .unwrap_or_default()
+                .map_or_default(|rows| rows.filter_map(Result::ok).collect())
         };
         rows.into_iter()
             .map(|(path, mode)| {

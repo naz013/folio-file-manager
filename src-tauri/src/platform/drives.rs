@@ -122,8 +122,7 @@ fn lexical_letter(path: &std::path::Path) -> Option<char> {
 fn first_part(path: &std::path::Path) -> String {
     path.components()
         .next()
-        .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
-        .unwrap_or_default()
+        .map_or_default(|c| c.as_os_str().to_string_lossy().to_lowercase())
 }
 
 /// Whether the drive letter is a `subst` drive: its DOS device points at a path

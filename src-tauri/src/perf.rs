@@ -25,14 +25,12 @@ pub struct PerfConfig {
 }
 
 pub fn config() -> PerfConfig {
-    let bench_dirs = std::env::var("FOLIO_BENCH_DIRS")
-        .map(|v| {
-            v.split(';')
-                .filter(|s| !s.is_empty())
-                .map(String::from)
-                .collect()
-        })
-        .unwrap_or_default();
+    let bench_dirs = std::env::var("FOLIO_BENCH_DIRS").map_or_default(|v| {
+        v.split(';')
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect()
+    });
     PerfConfig {
         enabled: std::env::var_os("FOLIO_PERF_LOG").is_some(),
         bench_dirs,

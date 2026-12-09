@@ -250,7 +250,7 @@ impl Tags {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         if !merged.is_empty() {
-            let dir = path.parent().map(key).unwrap_or_default();
+            let dir = path.parent().map_or_default(key);
             tx.execute(
                 "INSERT INTO files (identity, path, norm, dir) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(identity) DO UPDATE SET path = ?2, norm = ?3, dir = ?4",
@@ -300,7 +300,7 @@ impl Tags {
         } else {
             let list: Vec<&String> = merged.values().collect();
             let json = serde_json::to_string(&list).unwrap_or_default();
-            let dir = path.parent().map(key).unwrap_or_default();
+            let dir = path.parent().map_or_default(key);
             conn.execute(
                 "INSERT INTO native_base (identity, names, norm, dir) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(identity) DO UPDATE SET names = ?2, norm = ?3, dir = ?4",

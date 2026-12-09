@@ -199,7 +199,7 @@ impl Tags {
                     r.get::<_, String>(2)?,
                 ))
             })
-            .map(|rows| {
+            .map_or_default(|rows| {
                 rows.filter_map(Result::ok)
                     .filter_map(|(id, name, json)| {
                         // A row that can't be read is left out, not shown broken.
@@ -207,8 +207,7 @@ impl Tags {
                         Some(SmartFolder { id, name, criteria })
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         all.sort_by_cached_key(|s| s.name.to_lowercase());
         all
     }
