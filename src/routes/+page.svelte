@@ -75,6 +75,15 @@
     undoOperation,
     watchDir,
     windowTabs,
+    workspaceDelete,
+    workspaceList,
+    workspaceRename,
+    workspaceResolve,
+    workspaceSave,
+    workspaceUpdate,
+    onWorkspacesChanged,
+    type Workspace,
+    type WorkspaceLayout,
     type Copied,
     type Choice,
     type Conflict,
@@ -129,6 +138,7 @@
   import AboutDialog from "$lib/components/AboutDialog.svelte";
   import ShortcutsDialog from "$lib/components/ShortcutsDialog.svelte";
   import SmartFolderDialog from "$lib/components/SmartFolderDialog.svelte";
+  import WorkspaceDialog from "$lib/components/WorkspaceDialog.svelte";
   import TagDialog from "$lib/components/TagDialog.svelte";
   import BulkRenameDialog from "$lib/components/BulkRenameDialog.svelte";
   import EmptyState from "$lib/components/EmptyState.svelte";
@@ -2149,6 +2159,155 @@
     if (resultView && "smart" in resultView && resultView.smart.id === folder.id) await load(path);
   }
 
+  // ---- Saved workspaces ----
+
+  let workspaces = $state<Workspace[]>([]);
+  /** The workspace last switched to or saved in this window, for highlighting. */
+  let activeWorkspace = $state<number | null>(null);
+  /** Non-null while the Save / Rename workspace dialog is open. */
+  let workspaceDialog = $state<{ workspace: Workspace | null } | null>(null);
+  /** Bumped by every workspace switch so a slow probe never overwrites a newer switch. */
+  let workspaceGen = 0;
+
+  async function loadWorkspaces() {
+    workspaces = await workspaceList().catch(() => workspaces);
+    if (activeWorkspace !== null && !workspaces.some((w) => w.id === activeWorkspace)) {
+      activeWorkspace = null;
+    }
+  }
+
+  function currentLayout(): WorkspaceLayout {
+    return {
+      tabs: [...tabPaths],
+      active: Math.max(active, 0),
+      views: [...tabViews],
+      collapsed: [...tabCollapsed],
+      sorts: [...tabSorts],
+      dualPane: settings.dualPane,
+      secondPath: settings.dualPane ? settings.secondPath : "",
+    };
+  }
+
+  function workspaceSummary(layout: WorkspaceLayout): string {
+    const count = plural(layout.tabs.length, "tab");
+    return layout.dualPane ? `${count} · dual pane` : count;
+  }
+
+  async function submitWorkspace(name: string): Promise<string | null> {
+    const editing = workspaceDialog?.workspace ?? null;
+    let saved: Workspace;
+    try {
+      saved = editing
+        ? await workspaceRename(editing.id, name)
+        : await workspaceSave(null, name, currentLayout());
+    } catch (e) {
+      return String(e);
+    }
+    workspaceDialog = null;
+    if (!editing) activeWorkspace = saved.id;
+    await loadWorkspaces();
+    notify(editing ? `Renamed workspace to “${saved.name}”` : `Saved workspace “${saved.name}”`);
+    return null;
+  }
+
+  async function updateWorkspace(ws: Workspace) {
+    try {
+      await workspaceUpdate(ws.id, currentLayout());
+    } catch (e) {
+      notify(String(e), true);
+      return;
+    }
+    activeWorkspace = ws.id;
+    await loadWorkspaces();
+    notify(`Updated workspace “${ws.name}”`);
+  }
+
+  async function removeWorkspace(ws: Workspace) {
+    try {
+      await workspaceDelete(ws.id);
+    } catch (e) {
+      notify(String(e), true);
+      return;
+    }
+    if (activeWorkspace === ws.id) activeWorkspace = null;
+    await loadWorkspaces();
+    notify(`Deleted workspace “${ws.name}”`);
+  }
+
+  async function switchWorkspace(ws: Workspace) {
+    const gen = ++workspaceGen;
+    let resolved;
+    try {
+      resolved = await workspaceResolve(ws.id, startPath(home));
+    } catch (e) {
+      if (gen === workspaceGen) notify(String(e), true);
+      return;
+    }
+    if (gen !== workspaceGen) return;
+    const { layout } = resolved;
+    memory.clear();
+    tabs = layout.tabs.map((p, i) =>
+      newTab(
+        p,
+        asView(layout.views?.[i]),
+        layout.collapsed?.[i]?.split(",").filter(Boolean),
+        parseSort(layout.sorts?.[i]),
+      ),
+    );
+    active = -1;
+    if (layout.dualPane) {
+      updateSettings({
+        dualPane: true,
+        secondPath: layout.secondPath || startPath(home),
+      });
+    } else if (settings.dualPane) {
+      updateSettings({ dualPane: false });
+    }
+    activePane = "main";
+    activeWorkspace = ws.id;
+    await activate(layout.active);
+
+    const missing = [...resolved.missingTabs];
+    if (resolved.missingSecond) missing.push(resolved.missingSecond);
+    if (missing.length > 0) {
+      const sample = missing.slice(0, 2).join(", ");
+      const more = missing.length > 2 ? ` (+${missing.length - 2} more)` : "";
+      notify(
+        resolved.fellBack
+          ? `Workspace “${ws.name}”: folders unavailable (${sample}${more}). Saved workspace was kept.`
+          : `Switched to “${ws.name}” (${plural(missing.length, "folder")} unavailable: ${sample}${more})`,
+        true,
+      );
+    } else {
+      notify(`Switched to “${ws.name}”`);
+    }
+  }
+
+  function openTabBarMenu(at: { x: number; y: number }) {
+    const current = workspaces.find((w) => w.id === activeWorkspace) ?? null;
+    const items: MenuItem[] = [
+      { label: "Save workspace…", run: () => (workspaceDialog = { workspace: null }) },
+      ...(current
+        ? [
+            {
+              label: `Update “${current.name}” with current tabs`,
+              run: () => updateWorkspace(current),
+            },
+          ]
+        : []),
+    ];
+    if (workspaces.length > 0) {
+      items.push("separator");
+      for (const ws of workspaces) {
+        items.push({
+          label: ws.id === activeWorkspace ? `✓ ${ws.name}` : ws.name,
+          run: () => switchWorkspace(ws),
+        });
+      }
+    }
+    menu = { x: at.x, y: at.y, items };
+  }
+
   // A smart folder is worked out again while it is open, so what changed anywhere shows without
   // a visit to the folder. How soon depends on how long working it out takes, so a big search
   // doesn't keep the disk busy.
@@ -2287,6 +2446,15 @@
       ...smartFolders.flatMap((s) =>
         action(`Smart folder: ${s.name}`, undefined, () => openSmart(s)),
       ),
+      ...action("Save workspace…", undefined, () => (workspaceDialog = { workspace: null })),
+      ...workspaces.flatMap((w) => [
+        ...action(`Workspace: ${w.name}`, workspaceSummary(w.layout), () => switchWorkspace(w)),
+        ...action(`Update workspace: ${w.name}`, undefined, () => updateWorkspace(w)),
+        ...action(`Rename workspace: ${w.name}`, undefined, () => {
+          workspaceDialog = { workspace: w };
+        }),
+        ...action(`Delete workspace: ${w.name}`, undefined, () => removeWorkspace(w)),
+      ]),
       ...tagDefs
         .filter((t) => t.id <= 7)
         .flatMap((t) => action(`Tag: ${t.name}`, String(t.id), () => toggleTag(t.id), any)),
@@ -2838,6 +3006,7 @@
       imageTools ||
       tagsOpen ||
       smartDialog ||
+      workspaceDialog ||
       aboutOpen ||
       shortcutsOpen ||
       helpOpen ||
@@ -2935,6 +3104,7 @@
     reloadPlugins();
     loadTagDefs();
     loadSmart();
+    loadWorkspaces();
     loadShelf();
     scanRunning().then(
       (running) => (scanning = running),
@@ -2951,6 +3121,7 @@
       // Well after first paint, so the check never competes with showing the folder.
       setTimeout(() => checkForUpdate(false), 15_000);
     }
+    const unlistenWorkspaces = onWorkspacesChanged(loadWorkspaces);
     const onFocus = () => loadShelf();
     window.addEventListener("focus", onFocus);
     driveSpaceChanged();
@@ -2998,6 +3169,7 @@
       unlistenFolders.then((u) => u());
       unlistenDrop.then((u) => u());
       unlistenClose.then((u) => u());
+      unlistenWorkspaces.then((u) => u());
     };
   });
 </script>
@@ -3086,6 +3258,23 @@
         ],
       };
     }}
+    {workspaces}
+    {activeWorkspace}
+    onworkspace={switchWorkspace}
+    onworkspacenew={() => (workspaceDialog = { workspace: null })}
+    onworkspacemenu={(ws, e) => {
+      menu = {
+        x: e.clientX,
+        y: e.clientY,
+        items: [
+          { label: "Switch to workspace", run: () => switchWorkspace(ws) },
+          { label: "Update with current tabs", run: () => updateWorkspace(ws) },
+          { label: "Rename…", run: () => (workspaceDialog = { workspace: ws }) },
+          "separator",
+          { label: "Delete workspace", run: () => removeWorkspace(ws) },
+        ],
+      };
+    }}
     onbin={() => navigate(BIN_PATH)}
     binShown={inBin}
     folderTint={(p) => tintOf(sideTags[p])}
@@ -3140,6 +3329,7 @@
       {springMs}
       onmove={moveTab}
       ondetach={detachTab}
+      onmenu={openTabBarMenu}
       reserve={!settings.nativeFrame && !settings.showInspector}
     />
     <Toolbar
@@ -3436,6 +3626,15 @@
       onsave={saveSmart}
       ondelete={removeSmart}
       onclose={() => (smartDialog = null)}
+    />
+  {/if}
+
+  {#if workspaceDialog}
+    <WorkspaceDialog
+      workspace={workspaceDialog.workspace}
+      summary={workspaceSummary(currentLayout())}
+      onsave={submitWorkspace}
+      onclose={() => (workspaceDialog = null)}
     />
   {/if}
 

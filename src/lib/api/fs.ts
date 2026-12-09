@@ -716,6 +716,43 @@ export const saveTabs = (
 export const openWindow = (tabs: WindowTabs, x: number, y: number) =>
   invoke<void>("open_window", { tabs, x, y });
 
+/** A window's saved layout: its tabs plus dual-pane state (`workspaces::WorkspaceLayout`). */
+export interface WorkspaceLayout extends WindowTabs {
+  dualPane: boolean;
+  secondPath: string;
+}
+
+/** A named saved workspace (`workspaces::Workspace`). */
+export interface Workspace {
+  id: number;
+  name: string;
+  layout: WorkspaceLayout;
+}
+
+/** A workspace resolved against the current filesystem (`workspaces::ResolvedWorkspace`). */
+export interface ResolvedWorkspace {
+  id: number;
+  name: string;
+  layout: WorkspaceLayout;
+  missingTabs: string[];
+  missingSecond: string | null;
+  fellBack: boolean;
+}
+
+export const workspaceList = () => invoke<Workspace[]>("workspace_list");
+export const workspaceSave = (id: number | null, name: string, layout: WorkspaceLayout) =>
+  invoke<Workspace>("workspace_save", { id, name, layout });
+export const workspaceUpdate = (id: number, layout: WorkspaceLayout) =>
+  invoke<Workspace>("workspace_update", { id, layout });
+export const workspaceRename = (id: number, name: string) =>
+  invoke<Workspace>("workspace_rename", { id, name });
+export const workspaceDelete = (id: number) => invoke<void>("workspace_delete", { id });
+export const workspaceResolve = (id: number, fallback: string) =>
+  invoke<ResolvedWorkspace>("workspace_resolve", { id, fallback });
+/** Fires whenever any window saves, updates, renames, or deletes a workspace. */
+export const onWorkspacesChanged = (cb: () => void): Promise<UnlistenFn> =>
+  listen("workspaces-changed", () => cb());
+
 export function separatorOf(path: string): string {
   return path.includes("\\") ? "\\" : "/";
 }

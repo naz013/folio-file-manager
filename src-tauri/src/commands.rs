@@ -21,11 +21,12 @@ use crate::slow;
 use crate::smart::{self, Criteria, SmartFolder};
 use crate::tags::{Tag, Tags};
 use crate::watch::DirWatcher;
+use crate::workspaces::{self, ResolvedWorkspace, Workspace, WorkspaceLayout, Workspaces};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 type CmdResult<T> = Result<T, String>;
 
@@ -2561,6 +2562,78 @@ pub fn shelf_remove(shelf: tauri::State<'_, Shelf>, paths: Vec<String>) -> CmdRe
 #[tauri::command]
 pub fn shelf_clear(shelf: tauri::State<'_, Shelf>) -> CmdResult<()> {
     shelf.clear()
+}
+
+// ---- Saved workspaces ----
+
+#[tauri::command]
+pub async fn workspace_list(app: tauri::AppHandle) -> CmdResult<Vec<Workspace>> {
+    blocking(move || Ok(app.state::<Workspaces>().list())).await
+}
+
+#[tauri::command]
+pub async fn workspace_save(
+    app: tauri::AppHandle,
+    id: Option<i64>,
+    name: String,
+    layout: WorkspaceLayout,
+) -> CmdResult<Workspace> {
+    blocking(move || {
+        let saved = app.state::<Workspaces>().save(id, &name, layout)?;
+        let _ = app.emit("workspaces-changed", ());
+        Ok(saved)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn workspace_update(
+    app: tauri::AppHandle,
+    id: i64,
+    layout: WorkspaceLayout,
+) -> CmdResult<Workspace> {
+    blocking(move || {
+        let saved = app.state::<Workspaces>().update_layout(id, layout)?;
+        let _ = app.emit("workspaces-changed", ());
+        Ok(saved)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn workspace_rename(
+    app: tauri::AppHandle,
+    id: i64,
+    name: String,
+) -> CmdResult<Workspace> {
+    blocking(move || {
+        let saved = app.state::<Workspaces>().rename(id, &name)?;
+        let _ = app.emit("workspaces-changed", ());
+        Ok(saved)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn workspace_delete(app: tauri::AppHandle, id: i64) -> CmdResult<()> {
+    blocking(move || {
+        app.state::<Workspaces>().delete(id)?;
+        let _ = app.emit("workspaces-changed", ());
+        Ok(())
+    })
+    .await
+}
+
+/// Resolves a workspace's folders off-thread with bounded timeouts before switching, skipping
+/// missing or unmounted folders without mutating the saved workspace.
+#[tauri::command]
+pub async fn workspace_resolve(
+    app: tauri::AppHandle,
+    id: i64,
+    fallback: String,
+) -> CmdResult<ResolvedWorkspace> {
+    let ws = blocking(move || app.state::<Workspaces>().get(id)).await?;
+    Ok(workspaces::resolve_async(&ws, &fallback).await)
 }
 
 #[tauri::command]

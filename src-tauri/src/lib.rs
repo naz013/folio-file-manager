@@ -42,6 +42,7 @@ mod tags;
 mod thumbs;
 mod watch;
 mod window;
+mod workspaces;
 
 use std::sync::Arc;
 use tauri::{Emitter, Manager, WindowEvent};
@@ -83,11 +84,13 @@ fn manage_tags(app: &tauri::App) {
     app.manage(open_tags(file.as_deref()));
 }
 
-/// Opens the tag index and the clipboard shelf, which live beside the session and journal.
+/// Opens the tag index, clipboard shelf, size cache, and saved workspaces, which live beside
+/// the session and journal.
 fn manage_stores(app: &tauri::App) {
     manage_tags(app);
     manage_shelf(app);
     manage_scanner(app);
+    manage_workspaces(app);
 }
 
 /// Opens the size cache in the app data directory. Without it sizes are just not kept
@@ -121,6 +124,21 @@ fn manage_shelf(app: &tauri::App) {
         shelf::Shelf::open(None).expect("an in-memory shelf opens")
     });
     app.manage(shelf);
+}
+
+/// Opens saved workspaces in the app data directory. Like tags and the shelf, a store that
+/// can't be opened is not worth stopping for: workspaces just aren't kept.
+fn manage_workspaces(app: &tauri::App) {
+    let file = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .map(|d| d.join("workspaces.sqlite"));
+    let workspaces = workspaces::Workspaces::open(file.as_deref()).unwrap_or_else(|e| {
+        eprintln!("saved workspaces can't be opened ({e}); they won't be kept");
+        workspaces::Workspaces::open(None).expect("an in-memory workspace store opens")
+    });
+    app.manage(workspaces);
 }
 
 /// Tags are not worth stopping for: without an index they just aren't kept.
@@ -334,6 +352,12 @@ pub fn run() {
             commands::shelf_set_mode,
             commands::shelf_remove,
             commands::shelf_clear,
+            commands::workspace_list,
+            commands::workspace_save,
+            commands::workspace_update,
+            commands::workspace_rename,
+            commands::workspace_delete,
+            commands::workspace_resolve,
             commands::tags_in_dir,
             commands::read_text_preview,
             commands::read_text_range,

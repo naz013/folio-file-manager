@@ -3,7 +3,14 @@
   import { binName } from "$lib/shortcuts";
   import { driveSpace } from "$lib/driveSpace.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
-  import { BIN_PATH, TAGS_PATH, joinPath, type SmartFolder, type Tag } from "$lib/api/fs";
+  import {
+    BIN_PATH,
+    TAGS_PATH,
+    joinPath,
+    type SmartFolder,
+    type Tag,
+    type Workspace,
+  } from "$lib/api/fs";
   import { formatSize } from "$lib/format";
   import { hintFor } from "$lib/shortcuts";
   import { tagColor } from "$lib/tags";
@@ -53,6 +60,11 @@
     onsmart,
     onsmartnew,
     onsmartmenu,
+    workspaces,
+    activeWorkspace,
+    onworkspace,
+    onworkspacenew,
+    onworkspacemenu,
     onbin,
     binShown = false,
     folderTint,
@@ -88,6 +100,15 @@
     onsmartnew: () => void;
     /** Right-click on a smart folder. */
     onsmartmenu: (folder: SmartFolder, e: MouseEvent) => void;
+    workspaces: Workspace[];
+    /** The workspace currently active in this window, if any. */
+    activeWorkspace: number | null;
+    /** Switch to a saved workspace. */
+    onworkspace: (workspace: Workspace) => void;
+    /** Save the current window layout as a new workspace. */
+    onworkspacenew: () => void;
+    /** Right-click on a saved workspace. */
+    onworkspacemenu: (workspace: Workspace, e: MouseEvent) => void;
     /** Open the Recycle Bin. */
     onbin: () => void;
     /** The tab shows the Recycle Bin. */
@@ -115,6 +136,7 @@
     drives: "Drives",
     tags: "Tags",
     smart: "Smart folders",
+    workspaces: "Workspaces",
   } as const;
   const folded = (section: keyof typeof sections) => collapsed.includes(section);
 
@@ -291,6 +313,34 @@
         <button class="item create" onclick={onsmartnew}>
           <span class="icon"><Icon name="plus" /></span>
           <span>New smart folder…</span>
+        </button>
+      </div>
+    {/if}
+
+    {@render heading("workspaces")}
+    {#if !folded("workspaces")}
+      <div role="group" aria-labelledby="workspaces-label">
+        {#each workspaces as ws (ws.id)}
+          <button
+            class="item"
+            class:selected={activeWorkspace === ws.id}
+            aria-pressed={activeWorkspace === ws.id}
+            title="{ws.name} · {ws.layout.tabs.length} {ws.layout.tabs.length === 1
+              ? 'tab'
+              : 'tabs'}{ws.layout.dualPane ? ' · dual pane' : ''}"
+            onclick={() => onworkspace(ws)}
+            oncontextmenu={(e) => {
+              e.preventDefault();
+              onworkspacemenu(ws, e);
+            }}
+          >
+            <span class="icon"><Icon name="layers" size={15} /></span>
+            <span>{ws.name}</span>
+          </button>
+        {/each}
+        <button class="item create" onclick={onworkspacenew}>
+          <span class="icon"><Icon name="plus" /></span>
+          <span>Save workspace…</span>
         </button>
       </div>
     {/if}

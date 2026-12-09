@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub const MAIN_LABEL: &str = "main";
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowTabs {
     pub tabs: Vec<String>,
     pub active: usize,
@@ -32,7 +32,7 @@ pub struct WindowTabs {
 
 impl WindowTabs {
     /// Drops empty paths and clamps `active`; `None` when nothing is left.
-    fn sanitized(mut self) -> Option<Self> {
+    pub(crate) fn sanitized(mut self) -> Option<Self> {
         // Each tab keeps its view, collapsed sections and sort when the empty ones are dropped.
         let had_views = !self.views.is_empty();
         let had_collapsed = !self.collapsed.is_empty();

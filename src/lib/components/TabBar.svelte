@@ -15,6 +15,7 @@
     springMs,
     onmove,
     ondetach,
+    onmenu,
     reserve = false,
   }: {
     tabs: { id: number; title: string }[];
@@ -28,6 +29,8 @@
     onmove: (from: number, to: number) => void;
     /** Called when a tab is dropped outside the strip; (x, y) is the logical screen position. */
     ondetach: (index: number, x: number, y: number) => void;
+    /** Opens the tab bar menu (workspaces) at `(x, y)`. */
+    onmenu: (at: { x: number; y: number }) => void;
     /** Leave room at the right for window buttons drawn over this bar. */
     reserve?: boolean;
   } = $props();
@@ -139,7 +142,19 @@
   });
 </script>
 
-<div class="tabbar" class:reserve data-tauri-drag-region>
+<div
+  class="tabbar"
+  class:reserve
+  role="toolbar"
+  aria-label="Tab bar"
+  tabindex="-1"
+  data-tauri-drag-region
+  oncontextmenu={(e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onmenu({ x: e.clientX, y: e.clientY });
+  }}
+>
   <div
     class="strip"
     bind:this={strip}
@@ -195,6 +210,18 @@
     onclick={onnew}
   >
     <Icon name="plus" />
+  </button>
+  <button
+    class="new"
+    aria-label="Workspaces menu"
+    aria-haspopup="menu"
+    title="Workspaces"
+    onclick={(e) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      onmenu({ x: r.left, y: r.bottom + 4 });
+    }}
+  >
+    <Icon name="layers" size={15} />
   </button>
   <div class="spacer" data-tauri-drag-region></div>
 </div>
