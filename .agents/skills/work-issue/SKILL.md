@@ -64,7 +64,9 @@ Give a table of every acceptance criterion: **met** / **not met** / **not verifi
 evidence (test name, `file:line`, or measurement). A specialist that failed leaves its
 criteria as **not verified** — say so; don't drop them.
 
-## 6. Ship — only on the user's go-ahead
+## 6. Ship
+
+Once all acceptance criteria are **met**, `npm run lint` and `cargo test --manifest-path src-tauri/Cargo.toml` pass, and all routed specialists approve, commit and fast-forward `main` locally without waiting for an extra go-ahead (stop before committing if any criterion is **not met** or **not verified**):
 
 - No PRs, and never push: the user pushes `main` themselves.
 - Commit on the feature branch with `Closes #<issue-number>` in the message.
