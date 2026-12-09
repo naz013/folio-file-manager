@@ -684,7 +684,7 @@ fn submit_trash(
             Err(e) => Err(e),
         }
     });
-    queue.submit(app, window.label(), Kind::Trash, title, &lane, work)
+    queue.submit(window.label(), Kind::Trash, title, &lane, work)
 }
 
 #[tauri::command]
@@ -904,7 +904,7 @@ pub fn copy_paths(
             .unwrap_or_default()
         })
     });
-    queue.submit(&app, window.label(), Kind::Copy, title, &lane, work)
+    queue.submit(window.label(), Kind::Copy, title, &lane, work)
 }
 
 /// `ops::Copied` for the UI.
@@ -989,22 +989,22 @@ pub fn move_paths(
             .unwrap_or_default()
         })
     });
-    queue.submit(&app, window.label(), Kind::Move, title, &lane, work)
+    queue.submit(window.label(), Kind::Move, title, &lane, work)
 }
 
 #[tauri::command]
-pub fn queue_pause(app: tauri::AppHandle, queue: tauri::State<'_, Arc<Queue>>, id: u64) {
-    queue.pause(&app, id);
+pub fn queue_pause(queue: tauri::State<'_, Arc<Queue>>, id: u64) {
+    queue.pause(id);
 }
 
 #[tauri::command]
-pub fn queue_resume(app: tauri::AppHandle, queue: tauri::State<'_, Arc<Queue>>, id: u64) {
-    queue.resume(&app, id);
+pub fn queue_resume(queue: tauri::State<'_, Arc<Queue>>, id: u64) {
+    queue.resume(id);
 }
 
 #[tauri::command]
-pub fn queue_cancel(app: tauri::AppHandle, queue: tauri::State<'_, Arc<Queue>>, id: u64) {
-    queue.cancel(&app, id);
+pub fn queue_cancel(queue: tauri::State<'_, Arc<Queue>>, id: u64) {
+    queue.cancel(id);
 }
 
 #[tauri::command]
@@ -2079,7 +2079,7 @@ fn submit_pdf(
         })
         .unwrap_or_default())
     });
-    Ok(queue.submit(app, window.label(), Kind::Edit, title, &lane, work))
+    Ok(queue.submit(window.label(), Kind::Edit, title, &lane, work))
 }
 
 /// Where an edited picture goes.
@@ -2276,7 +2276,7 @@ pub fn image_edit(
         })
         .unwrap_or_default())
     });
-    Ok(queue.submit(&app, window.label(), Kind::Edit, title, &lane, work))
+    Ok(queue.submit(window.label(), Kind::Edit, title, &lane, work))
 }
 
 /// How big the picture at `path` would be after `preset`, in bytes, or why it can't be made
@@ -2417,7 +2417,7 @@ pub fn zip_compress(
         })
         .unwrap_or_default())
     });
-    Ok(queue.submit(&app, window.label(), Kind::Edit, title, &lane, work))
+    Ok(queue.submit(window.label(), Kind::Edit, title, &lane, work))
 }
 
 /// Unpacks the zip at `path` into a new folder next to it, named after it. Entries that are
@@ -2478,7 +2478,7 @@ pub fn zip_extract(
         })
         .unwrap_or_default())
     });
-    Ok(queue.submit(&app, window.label(), Kind::Edit, title, &lane, work))
+    Ok(queue.submit(window.label(), Kind::Edit, title, &lane, work))
 }
 
 /// Whether an update may be installed now. Installing can end the app (the Windows installer

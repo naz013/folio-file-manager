@@ -110,12 +110,20 @@ thread_local! {
     static CURRENT: RefCell<Option<Arc<Progress>>> = const { RefCell::new(None) };
 }
 
+struct ScopeGuard(Option<Arc<Progress>>);
+
+impl Drop for ScopeGuard {
+    fn drop(&mut self) {
+        let before = self.0.take();
+        CURRENT.with(|c| *c.borrow_mut() = before);
+    }
+}
+
 /// Runs `f` with `progress` as this thread's current operation.
 pub fn scope<R>(progress: &Arc<Progress>, f: impl FnOnce() -> R) -> R {
     let before = CURRENT.with(|c| c.replace(Some(Arc::clone(progress))));
-    let result = f();
-    CURRENT.with(|c| *c.borrow_mut() = before);
-    result
+    let _guard = ScopeGuard(before);
+    f()
 }
 
 /// The operation running on this thread, if it runs in the queue.
@@ -187,5 +195,35 @@ mod tests {
         std::thread::sleep(Duration::from_millis(150));
         p.pause(false);
         assert!(handle.join().unwrap().is_ok());
+    }
+
+    #[test]
+    fn scope_restores_current_after_panic() {
+        let p = Arc::new(Progress::default());
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            scope(&p, || -> () {
+                assert!(current().is_some());
+                panic!("boom");
+            });
+        }));
+        assert!(outcome.is_err());
+        assert!(current().is_none());
+    }
+
+    #[test]
+    fn nested_scope_restores_outer_progress_after_inner_panic() {
+        let outer = Arc::new(Progress::default());
+        let inner = Arc::new(Progress::default());
+        scope(&outer, || {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                scope(&inner, || -> () {
+                    assert!(Arc::ptr_eq(&current().unwrap(), &inner));
+                    panic!("inner boom");
+                });
+            }));
+            assert!(outcome.is_err());
+            assert!(Arc::ptr_eq(&current().unwrap(), &outer));
+        });
+        assert!(current().is_none());
     }
 }
