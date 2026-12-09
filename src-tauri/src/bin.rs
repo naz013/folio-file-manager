@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 /// How many items are deleted between two progress reports.
+#[cfg(not(target_os = "macos"))]
 const PURGE_BATCH: usize = 20;
 
 /// One item in the bin.
