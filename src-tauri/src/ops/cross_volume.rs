@@ -1557,8 +1557,11 @@ mod tests {
         let swapped_clone = std::sync::Arc::clone(&swapped_path);
         let err = move_by_copy_with_hook(&src, &dest, "orig.txt", move |_s, dst| {
             // Replace our newly-created partial file with a different file (new file id).
-            fs::remove_file(dst)?;
-            fs::write(dst, "foreign replacement")?;
+            // Made while the old file still exists, so it gets a new file id: removing first lets
+            // Linux hand the same inode straight back, and the swap would go unnoticed by id.
+            let swap = dst.with_extension("swap");
+            fs::write(&swap, "foreign replacement")?;
+            fs::rename(&swap, dst)?;
             *swapped_clone.lock().unwrap() = Some(dst.to_path_buf());
             Ok(())
         })
