@@ -2473,3 +2473,249 @@ fn sibling_folders_copied_together_point_at_each_others_copies() {
     write(dest.join("shared").join("f.txt"), "the copy");
     assert_eq!(read(&link), "the copy");
 }
+
+// ---------------------------------------------------------------- Fault injection
+
+/// `Observe` wrapper that injects a deterministic I/O error (`StorageFull` /
+/// `PermissionDenied`) on the `fail_on`-th `copy_file` call, exercising real
+/// staging and `Created::fail` cleanup without needing a full disk volume.
+struct FaultObserver {
+    made: Created,
+    skipped: Vec<PathBuf>,
+    not_repointed: Vec<PathBuf>,
+    calls: usize,
+    fail_on: usize,
+    kind: ErrorKind,
+}
+
+impl FaultObserver {
+    fn new(fail_on: usize, kind: ErrorKind) -> Self {
+        Self {
+            made: Created::default(),
+            skipped: Vec::new(),
+            not_repointed: Vec::new(),
+            calls: 0,
+            fail_on,
+            kind,
+        }
+    }
+}
+
+impl Observe for FaultObserver {
+    fn made(&mut self) -> &mut Created {
+        &mut self.made
+    }
+
+    fn skipped(&mut self) -> &mut Vec<PathBuf> {
+        &mut self.skipped
+    }
+
+    fn copy_file(&mut self, src: &Path, dst: &Path) -> io::Result<()> {
+        if self.calls == self.fail_on {
+            // Simulate a mid-stream write failure where the OS/noclobber removes the
+            // half-written target file before returning the error.
+            let mut partial = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(dst)?;
+            let _ = io::Write::write_all(&mut partial, b"partial-bytes");
+            drop(partial);
+            let _ = fs::remove_file(dst);
+            return Err(io::Error::new(self.kind, "injected mid-stream copy fault"));
+        }
+        self.calls += 1;
+        noclobber::copy_file(src, dst)?;
+        self.made.file(dst)
+    }
+
+    fn not_repointed(&mut self, at: PathBuf) {
+        self.not_repointed.push(at);
+    }
+}
+
+fn has_partial(dir: &Path) -> bool {
+    fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().contains(PARTIAL))
+}
+
+#[test]
+fn copy_tree_mid_stream_io_faults_leave_no_partial_and_preserve_existing() {
+    for kind in [ErrorKind::StorageFull, ErrorKind::PermissionDenied] {
+        // Folder tree with 4 files across nested folders: fail on file 0, 1, 2, and 3.
+        for fail_on in 0..4 {
+            let t = tmp();
+            let src = dir(t.path().join("src").join("docs"));
+            dir(src.join("sub").join("deep"));
+            write(src.join("a.txt"), "alpha");
+            write(src.join("sub").join("b.txt"), "beta");
+            write(src.join("sub").join("deep").join("c.txt"), "gamma");
+            write(src.join("d.txt"), "delta");
+
+            let dest = dir(t.path().join("dest"));
+            dir(dest.join("docs"));
+            write(dest.join("docs").join("existing.txt"), "must survive");
+
+            let mut obs = FaultObserver::new(fail_on, kind);
+            let err = copy_tree(&src, &dest, "docs", &[], &mut obs).unwrap_err();
+
+            assert_eq!(err.kind(), kind, "fail_on={fail_on}: {err}");
+            assert!(
+                !has_partial(&dest),
+                "fail_on={fail_on} ({kind:?}): leftover .folio-partial in dest"
+            );
+            assert!(
+                !dest.join("docs (2)").exists(),
+                "fail_on={fail_on} ({kind:?}): partial folder was promoted to final name"
+            );
+            assert_eq!(read(dest.join("docs").join("existing.txt")), "must survive");
+            assert_eq!(read(src.join("a.txt")), "alpha");
+            assert_eq!(read(src.join("sub").join("deep").join("c.txt")), "gamma");
+        }
+
+        // Single-file copy failing with ENOSPC / PermissionDenied.
+        let t = tmp();
+        let src = dir(t.path().join("src"));
+        let dest = dir(t.path().join("dest"));
+        write(src.join("report.txt"), "new report");
+        write(dest.join("report.txt"), "existing report");
+
+        let mut obs = FaultObserver::new(0, kind);
+        let err =
+            copy_tree(&src.join("report.txt"), &dest, "report.txt", &[], &mut obs).unwrap_err();
+
+        assert_eq!(err.kind(), kind);
+        assert!(!has_partial(&dest));
+        assert!(!dest.join("report (2).txt").exists());
+        assert_eq!(read(dest.join("report.txt")), "existing report");
+        assert_eq!(read(src.join("report.txt")), "new report");
+    }
+}
+
+#[test]
+fn copy_tree_fault_preserves_preexisting_partial_file() {
+    let t = tmp();
+    let src = dir(t.path().join("src").join("docs"));
+    write(src.join("a.txt"), "alpha");
+    write(src.join("b.txt"), "beta");
+
+    let dest = dir(t.path().join("dest"));
+    // A pre-existing .folio-partial belonging to another operation/user must never be touched.
+    let foreign = dest.join(format!("docs{PARTIAL}"));
+    write(&foreign, "someone else's file");
+
+    let mut obs = FaultObserver::new(1, ErrorKind::StorageFull);
+    let err = copy_tree(&src, &dest, "docs", &[], &mut obs).unwrap_err();
+
+    assert_eq!(err.kind(), ErrorKind::StorageFull);
+    assert_eq!(read(&foreign), "someone else's file");
+    let entries: Vec<String> = fs::read_dir(&dest)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(entries, vec![format!("docs{PARTIAL}")]);
+}
+
+#[test]
+fn cross_volume_copy_fault_preserves_all_sources_and_leaves_no_partial() {
+    struct FaultCopyLog {
+        inner: cross_volume::CopyLog,
+        calls: usize,
+        fail_on: usize,
+        kind: ErrorKind,
+    }
+
+    impl Observe for FaultCopyLog {
+        fn made(&mut self) -> &mut Created {
+            self.inner.made()
+        }
+
+        fn skipped(&mut self) -> &mut Vec<PathBuf> {
+            self.inner.skipped()
+        }
+
+        fn copy_file(&mut self, src: &Path, dst: &Path) -> io::Result<()> {
+            if self.calls == self.fail_on {
+                return Err(io::Error::new(self.kind, "injected cross-volume fault"));
+            }
+            self.calls += 1;
+            self.inner.copy_file(src, dst)
+        }
+
+        fn link(&mut self, src: &Path, target: PathBuf) {
+            self.inner.link(src, target);
+        }
+
+        fn folder(&mut self, src: &Path) {
+            self.inner.folder(src);
+        }
+
+        fn built(&mut self, temp: &Path) {
+            self.inner.built(temp);
+        }
+
+        fn renamed(&mut self, temp: &Path, target: &Path) {
+            self.inner.renamed(temp, target);
+        }
+
+        fn not_repointed(&mut self, at: PathBuf) {
+            self.inner.not_repointed(at);
+        }
+    }
+
+    for kind in [ErrorKind::StorageFull, ErrorKind::PermissionDenied] {
+        let t = tmp();
+        let src = dir(t.path().join("src").join("tree"));
+        dir(src.join("nested"));
+        write(src.join("one.txt"), "111");
+        write(src.join("nested").join("two.txt"), "222");
+        write(src.join("three.txt"), "333");
+
+        let dest = dir(t.path().join("dest"));
+        write(dest.join("untouched.txt"), "keep");
+
+        let mut log = FaultCopyLog {
+            inner: cross_volume::CopyLog::default(),
+            calls: 0,
+            fail_on: 1,
+            kind,
+        };
+        let err = copy_tree(&src, &dest, "tree", &[], &mut log).unwrap_err();
+
+        assert_eq!(err.kind(), kind);
+        assert!(!has_partial(&dest));
+        assert!(!dest.join("tree").exists());
+        assert_eq!(read(dest.join("untouched.txt")), "keep");
+        // All source files remain intact because remove_copied never runs on copy failure.
+        assert_eq!(read(src.join("one.txt")), "111");
+        assert_eq!(read(src.join("nested").join("two.txt")), "222");
+        assert_eq!(read(src.join("three.txt")), "333");
+    }
+}
+
+#[test]
+fn copy_tree_mid_stream_fault_cleans_up_readonly_partial_files() {
+    let t = tmp();
+    let src = dir(t.path().join("src").join("docs"));
+    let first = src.join("a.txt");
+    let second = src.join("b.txt");
+    write(&first, "read-only content 1");
+    write(&second, "read-only content 2");
+    // Mark both files read-only so whichever one `fs::read_dir` visits first is read-only.
+    set_readonly(&first, true);
+    set_readonly(&second, true);
+    let _g1 = RoGuard(first);
+    let _g2 = RoGuard(second);
+
+    let dest = dir(t.path().join("dest"));
+    let mut obs = FaultObserver::new(1, ErrorKind::StorageFull);
+    let err = copy_tree(&src, &dest, "docs", &[], &mut obs).unwrap_err();
+
+    assert_eq!(err.kind(), ErrorKind::StorageFull);
+    assert!(
+        !has_partial(&dest),
+        "read-only file inside staged .folio-partial must be cleaned up on failure"
+    );
+    assert!(!dest.join("docs").exists());
+}

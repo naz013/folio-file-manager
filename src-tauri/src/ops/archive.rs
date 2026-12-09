@@ -356,6 +356,7 @@ fn unpack_into(
     skipped: &mut usize,
     made: &mut Made,
     zone: Option<&[u8]>,
+    write_chunk: &mut impl FnMut(&mut File, &[u8]) -> io::Result<()>,
 ) -> io::Result<usize> {
     let mut files = 0;
     let mut buffer = vec![0_u8; CHUNK];
@@ -409,7 +410,7 @@ fn unpack_into(
             if n == 0 {
                 break;
             }
-            file.write_all(&buffer[..n])?;
+            write_chunk(&mut file, &buffer[..n])?;
             written += n as u64;
             progress::add_bytes(n as u64);
         }
@@ -441,6 +442,13 @@ fn unpack_into(
 /// Unpacks the archive at `archive` into a new folder next to it, named after it (or the next
 /// free name). Entries that are links or point outside the folder are left out and counted.
 pub fn extract(archive: &Path) -> io::Result<Unpacked> {
+    extract_with(archive, &mut |file, chunk| file.write_all(chunk))
+}
+
+fn extract_with(
+    archive: &Path,
+    write_chunk: &mut impl FnMut(&mut File, &[u8]) -> io::Result<()>,
+) -> io::Result<Unpacked> {
     let dir = archive
         .parent()
         .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "No folder to unpack into"))?;
@@ -477,7 +485,14 @@ pub fn extract(archive: &Path) -> io::Result<Unpacked> {
     let temp = stage_folder(dir, &name)?;
     let mut skipped = 0;
     let mut made = Made::default();
-    match unpack_into(&mut zip, &temp, &mut skipped, &mut made, zone.as_deref()) {
+    match unpack_into(
+        &mut zip,
+        &temp,
+        &mut skipped,
+        &mut made,
+        zone.as_deref(),
+        write_chunk,
+    ) {
         Ok(files) => {
             let path = made::finish(&temp, dir, &name)?;
             Ok(Unpacked {
@@ -784,5 +799,86 @@ ZoneId=3
         assert_eq!(packed.skipped, 1);
         let unpacked = extract(&packed.path).unwrap();
         assert!(!unpacked.path.join("docs/link").exists());
+    }
+
+    #[test]
+    fn extract_mid_stream_io_faults_leave_no_partial_and_preserve_existing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        fs::create_dir_all(src.join("nested/deep")).unwrap();
+        fs::write(src.join("first.txt"), "alpha").unwrap();
+        // Larger than CHUNK (64 KiB) so unpack_into writes multiple chunks for one entry.
+        fs::write(src.join("nested/big.bin"), vec![0xAB_u8; CHUNK * 2 + 123]).unwrap();
+        fs::write(src.join("nested/deep/last.txt"), "omega").unwrap();
+
+        let out_dir = tmp.path().join("out");
+        fs::create_dir_all(out_dir.join("pack")).unwrap();
+        let existing = out_dir.join("pack/keep.txt");
+        fs::write(&existing, "existing user data").unwrap();
+
+        let packed = compress(&[src], &out_dir, "pack.zip").unwrap();
+        assert_eq!(packed.path, out_dir.join("pack.zip"));
+
+        for kind in [ErrorKind::StorageFull, ErrorKind::PermissionDenied] {
+            // Fail on chunk 0 (first.txt), chunks 1..=3 (all 3 chunks of big.bin), and
+            // chunk 4 (deeply nested last.txt after big.bin completed).
+            for fail_on_chunk in 0..=4 {
+                let mut chunks_seen = 0_usize;
+                let err = extract_with(&packed.path, &mut |file, chunk| {
+                    if chunks_seen == fail_on_chunk {
+                        // Simulate partial write before ENOSPC / PermissionDenied.
+                        let prefix = &chunk[..chunk.len().min(16)];
+                        let _ = file.write_all(prefix);
+                        return Err(io::Error::new(kind, "injected mid-stream unpack fault"));
+                    }
+                    chunks_seen += 1;
+                    file.write_all(chunk)
+                })
+                .unwrap_err();
+
+                assert_eq!(err.kind(), kind, "chunk {fail_on_chunk}: {err}");
+                let entries = names(&out_dir);
+                assert!(
+                    !entries.iter().any(|n| n.contains(PARTIAL)),
+                    "chunk {fail_on_chunk} ({kind:?}): leftover .folio-partial in {entries:?}"
+                );
+                assert!(
+                    !out_dir.join("pack (2)").exists(),
+                    "chunk {fail_on_chunk} ({kind:?}): partial unpack promoted to final name"
+                );
+                assert_eq!(
+                    fs::read_to_string(&existing).unwrap(),
+                    "existing user data",
+                    "existing folder content must never be corrupted"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stage_with_mid_stream_io_faults_leave_no_partial_and_preserve_existing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let existing = tmp.path().join("bundle.zip");
+        fs::write(&existing, b"original archive bytes").unwrap();
+
+        for kind in [ErrorKind::StorageFull, ErrorKind::PermissionDenied] {
+            let err = made::stage_with(tmp.path(), "bundle.zip", |file| {
+                file.write_all(b"partial zip header")?;
+                Err(io::Error::new(kind, "injected mid-stream compress fault"))
+            })
+            .unwrap_err();
+
+            assert_eq!(err.kind(), kind);
+            let entries = names(tmp.path());
+            assert!(
+                !entries.iter().any(|n| n.contains(PARTIAL)),
+                "leftover .folio-partial after {kind:?}: {entries:?}"
+            );
+            assert_eq!(
+                fs::read(&existing).unwrap(),
+                b"original archive bytes",
+                "existing archive must never be corrupted"
+            );
+        }
     }
 }

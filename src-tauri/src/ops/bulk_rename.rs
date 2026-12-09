@@ -75,6 +75,13 @@ pub fn check(plan: &[Planned]) -> Vec<Option<String>> {
 /// A failure undoes what was done; only a rename that can't be undone stays listed, and
 /// the error then says where those items are.
 pub fn apply(plan: &[Planned]) -> (Vec<(PathBuf, PathBuf)>, Result<(), String>) {
+    apply_with(plan, &mut rename)
+}
+
+fn apply_with(
+    plan: &[Planned],
+    do_rename: &mut impl FnMut(&Path, &str) -> std::io::Result<PathBuf>,
+) -> (Vec<(PathBuf, PathBuf)>, Result<(), String>) {
     if let Some((item, why)) = plan
         .iter()
         .zip(check(plan))
@@ -87,7 +94,7 @@ pub fn apply(plan: &[Planned]) -> (Vec<(PathBuf, PathBuf)>, Result<(), String>) 
     }
     let todo: Vec<&Planned> = plan.iter().filter(|p| changes(p)).collect();
     let mut done: Vec<(PathBuf, PathBuf)> = Vec::new();
-    if let Err(e) = rename_in_order(&todo, &mut done) {
+    if let Err(e) = rename_in_order(&todo, &mut done, do_rename) {
         roll_back(&mut done);
         let left = if done.is_empty() {
             String::new()
@@ -110,7 +117,11 @@ pub fn apply(plan: &[Planned]) -> (Vec<(PathBuf, PathBuf)>, Result<(), String>) 
 /// shift along a numbered series just runs from the far end. Only items on a cycle (a
 /// swap) are parked under a temporary name for a moment, which keeps the window in which
 /// a crash could leave an item under a name that isn't its own as small as possible.
-fn rename_in_order(todo: &[&Planned], done: &mut Vec<(PathBuf, PathBuf)>) -> Result<(), String> {
+fn rename_in_order(
+    todo: &[&Planned],
+    done: &mut Vec<(PathBuf, PathBuf)>,
+    do_rename: &mut impl FnMut(&Path, &str) -> std::io::Result<PathBuf>,
+) -> Result<(), String> {
     let holder: HashMap<String, usize> = todo
         .iter()
         .enumerate()
@@ -131,7 +142,7 @@ fn rename_in_order(todo: &[&Planned], done: &mut Vec<(PathBuf, PathBuf)>) -> Res
     let mut left = todo.len();
     while left > 0 {
         while let Some(i) = ready.pop_front() {
-            step(&at[i], &todo[i].new_name, done).map_err(|e| e.to_string())?;
+            step_with(&at[i], &todo[i].new_name, done, do_rename).map_err(|e| e.to_string())?;
             finished[i] = true;
             left -= 1;
             ready.extend(std::mem::take(&mut waiters[i]));
@@ -144,7 +155,7 @@ fn rename_in_order(todo: &[&Planned], done: &mut Vec<(PathBuf, PathBuf)>) -> Res
             return Err("The names could not be put in order".into());
         };
         let temp = parked_name(&todo[i].path, i);
-        step(&at[i], &temp, done).map_err(|e| e.to_string())?;
+        step_with(&at[i], &temp, done, do_rename).map_err(|e| e.to_string())?;
         at[i] = at[i]
             .parent()
             .map_or_else(|| PathBuf::from(&temp), |d| d.join(&temp));
@@ -167,8 +178,18 @@ fn parked_name(path: &Path, i: usize) -> String {
     format!(".{name}{suffix}")
 }
 
+#[cfg(test)]
 fn step(from: &Path, name: &str, done: &mut Vec<(PathBuf, PathBuf)>) -> std::io::Result<()> {
-    let to = rename(from, name)?;
+    step_with(from, name, done, &mut rename)
+}
+
+fn step_with(
+    from: &Path,
+    name: &str,
+    done: &mut Vec<(PathBuf, PathBuf)>,
+    do_rename: &mut impl FnMut(&Path, &str) -> std::io::Result<PathBuf>,
+) -> std::io::Result<()> {
+    let to = do_rename(from, name)?;
     done.push((from.to_path_buf(), to));
     Ok(())
 }
@@ -493,5 +514,276 @@ mod tests {
         assert_eq!(fs::read_to_string(&b).unwrap(), "B");
         assert_eq!(fs::read_to_string(&c).unwrap(), "C");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+    }
+
+    /// Deterministic PRNG for reproducible property-based tests (`SplitMix64`).
+    struct Rng(u64);
+
+    impl Rng {
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        fn usize(&mut self, bound: usize) -> usize {
+            usize::try_from(self.next_u64() % (bound as u64)).unwrap()
+        }
+
+        fn bool(&mut self) -> bool {
+            self.next_u64() & 1 == 1
+        }
+
+        fn shuffle<T>(&mut self, slice: &mut [T]) {
+            for i in (1..slice.len()).rev() {
+                let j = self.usize(i + 1);
+                slice.swap(i, j);
+            }
+        }
+    }
+
+    /// Exact directory listing: `(file_name, content)` sorted by name.
+    fn snapshot(dir: &Path) -> Vec<(String, String)> {
+        let mut items: Vec<(String, String)> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                let name = e.file_name().to_string_lossy().into_owned();
+                let body = fs::read_to_string(e.path()).unwrap();
+                (name, body)
+            })
+            .collect();
+        items.sort();
+        items
+    }
+
+    fn assert_no_bulk_leftovers(dir: &Path) {
+        let leftovers: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".folio-bulk-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "orphaned .folio-bulk-* files left behind: {leftovers:?}"
+        );
+    }
+
+    #[test]
+    fn fault_injection_mid_cycle_rolls_back_all_parked_and_renamed_items() {
+        use std::io::ErrorKind;
+
+        // Multi-cycle (2-cycle + 3-cycle) plus a 2-step chain: exercises parking,
+        // unparking, and non-cycle renames in one batch.
+        let names = [
+            "a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt", "g.txt",
+        ];
+        let targets = [
+            "b.txt", "a.txt", "d.txt", "e.txt", "c.txt", "g.txt", "h.txt",
+        ];
+
+        for kind in [ErrorKind::PermissionDenied, ErrorKind::StorageFull] {
+            // Total steps: 2 (chain) + 3 (2-cycle with 1 park) + 4 (3-cycle with 1 park) = 9.
+            for fail_at in 0..9 {
+                let dir = tmp();
+                let paths: Vec<PathBuf> = names
+                    .iter()
+                    .map(|n| file(dir.path(), n, &format!("body-{n}")))
+                    .collect();
+                let initial = snapshot(dir.path());
+                let batch: Vec<Planned> = paths
+                    .iter()
+                    .zip(targets)
+                    .map(|(p, t)| Planned {
+                        path: p.clone(),
+                        new_name: t.to_string(),
+                    })
+                    .collect();
+
+                let mut calls = 0_usize;
+                let (stuck, result) = apply_with(&batch, &mut |from, to| {
+                    if calls == fail_at {
+                        return Err(std::io::Error::new(kind, "injected rename failure"));
+                    }
+                    calls += 1;
+                    rename(from, to)
+                });
+
+                assert!(
+                    result.is_err(),
+                    "expected injected {kind:?} at step {fail_at} to fail"
+                );
+                assert!(
+                    stuck.is_empty(),
+                    "all renames should roll back cleanly at step {fail_at}, stuck: {stuck:?}"
+                );
+                assert_no_bulk_leftovers(dir.path());
+                assert_eq!(
+                    snapshot(dir.path()),
+                    initial,
+                    "disk state must match initial snapshot after rollback at step {fail_at}"
+                );
+            }
+        }
+    }
+
+    fn toggle_case(name: &str, upper: bool) -> String {
+        if upper {
+            name.to_uppercase()
+        } else {
+            name.to_lowercase()
+        }
+    }
+
+    /// Generates a valid randomized bulk-rename scenario covering permutations,
+    /// multi-cycles, overlapping chains, unchanged items, and case-only swaps.
+    fn make_random_batch(rng: &mut Rng, dir: &Path) -> (Vec<Planned>, Vec<(String, String)>) {
+        let count = 2 + rng.usize(10); // 2..=11 items
+        let mut initial_names: Vec<String> = (0..count).map(|i| format!("item_{i}.txt")).collect();
+        // Randomly mix initial letter case so case-only renames are exercised.
+        for name in &mut initial_names {
+            if rng.bool() {
+                *name = name.to_uppercase();
+            }
+        }
+        let paths: Vec<PathBuf> = initial_names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| file(dir, n, &format!("payload-{i}-{}", rng.next_u64())))
+            .collect();
+        let bodies: Vec<String> = paths
+            .iter()
+            .map(|p| fs::read_to_string(p).unwrap())
+            .collect();
+
+        // Build target names: start with a permutation of existing names, then
+        // randomly divert some items to fresh names (creating overlapping chains
+        // alongside multi-cycles) and flip case on others (creating case-only swaps).
+        let mut order: Vec<usize> = (0..count).collect();
+        rng.shuffle(&mut order);
+        let mut target_names: Vec<String> = order
+            .iter()
+            .enumerate()
+            .map(|(i, &src_idx)| {
+                if rng.usize(5) == 0 {
+                    format!("fresh_{i}.txt")
+                } else {
+                    let base = &initial_names[src_idx];
+                    if rng.bool() {
+                        toggle_case(base, !base.chars().next().unwrap().is_uppercase())
+                    } else {
+                        base.clone()
+                    }
+                }
+            })
+            .collect();
+
+        // Ensure no two targets collide case-insensitively (fresh names never collide
+        // with item_* names, and permuted item_* names are unique).
+        // Optionally leave a subset unchanged to mix fixed points with cycles.
+        if rng.usize(4) == 0 {
+            let fixed = rng.usize(count);
+            if !target_names
+                .iter()
+                .enumerate()
+                .any(|(j, t)| j != fixed && t.eq_ignore_ascii_case(&initial_names[fixed]))
+            {
+                target_names[fixed].clone_from(&initial_names[fixed]);
+            }
+        }
+
+        let batch: Vec<Planned> = paths
+            .into_iter()
+            .zip(&target_names)
+            .map(|(path, new_name)| Planned {
+                path,
+                new_name: new_name.clone(),
+            })
+            .collect();
+        let mut expected: Vec<(String, String)> = target_names.into_iter().zip(bodies).collect();
+        expected.sort();
+        (batch, expected)
+    }
+
+    #[test]
+    fn property_arbitrary_permutations_chains_and_case_swaps_are_bijective() {
+        let mut rng = Rng(0xB01C_CAFE_1340_0001);
+        for case in 0..60 {
+            let dir = tmp();
+            let (batch, expected) = make_random_batch(&mut rng, dir.path());
+            let initial = snapshot(dir.path());
+            assert!(
+                check(&batch).iter().all(Option::is_none),
+                "case {case}: generated plan failed check: {:?}",
+                check(&batch)
+            );
+
+            let (done, result) = apply(&batch);
+            result.unwrap_or_else(|e| panic!("case {case}: apply failed: {e}"));
+            assert_no_bulk_leftovers(dir.path());
+            assert_eq!(
+                snapshot(dir.path()),
+                expected,
+                "case {case}: final state is not the expected bijection"
+            );
+
+            // Reversing the recorded steps restores the exact initial state.
+            undo(&done);
+            assert_no_bulk_leftovers(dir.path());
+            assert_eq!(
+                snapshot(dir.path()),
+                initial,
+                "case {case}: undo did not restore initial state"
+            );
+        }
+    }
+
+    #[test]
+    fn property_randomized_mid_operation_failures_roll_back_cleanly() {
+        use std::io::ErrorKind;
+
+        let mut rng = Rng(0xFA11_BAC0_1340_0002);
+        for case in 0..45 {
+            let dir = tmp();
+            let (batch, _) = make_random_batch(&mut rng, dir.path());
+            let changed_count = batch.iter().filter(|p| changes(p)).count();
+            if changed_count == 0 {
+                continue;
+            }
+            let initial = snapshot(dir.path());
+            // Fail at a random step within the batch (including after cycle parking).
+            let fail_at = rng.usize(changed_count);
+            let kind = if rng.bool() {
+                ErrorKind::PermissionDenied
+            } else {
+                ErrorKind::StorageFull
+            };
+
+            let mut calls = 0_usize;
+            let (stuck, result) = apply_with(&batch, &mut |from, to| {
+                if calls == fail_at {
+                    return Err(std::io::Error::new(kind, "injected failure"));
+                }
+                calls += 1;
+                rename(from, to)
+            });
+
+            assert!(
+                result.is_err(),
+                "case {case}: expected failure at {fail_at}"
+            );
+            assert!(
+                stuck.is_empty(),
+                "case {case}: rollback left stuck items: {stuck:?}"
+            );
+            assert_no_bulk_leftovers(dir.path());
+            assert_eq!(
+                snapshot(dir.path()),
+                initial,
+                "case {case}: rollback did not restore exact initial state"
+            );
+        }
     }
 }

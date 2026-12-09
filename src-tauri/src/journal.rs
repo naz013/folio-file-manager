@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::ops;
@@ -129,11 +129,38 @@ impl Step {
 }
 
 /// An entry that has been written and whose operation is about to run.
-#[derive(Debug)]
-pub struct Pending(i64);
+/// Dropping it without calling [`Journal::finish`] (for instance on a panic) marks the
+/// entry `interrupted` so undo does not stay wedged waiting for a dead operation.
+pub struct Pending {
+    id: i64,
+    conn: Arc<Mutex<Connection>>,
+    finished: bool,
+}
+
+impl std::fmt::Debug for Pending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pending")
+            .field("id", &self.id)
+            .field("finished", &self.finished)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = conn.execute(
+            "UPDATE journal SET state = 'interrupted' WHERE id = ?1 AND state = 'pending'",
+            params![self.id],
+        );
+    }
+}
 
 pub struct Journal {
-    conn: Mutex<Connection>,
+    conn: Arc<Mutex<Connection>>,
     /// Where items went in the last undo or redo, as (from, to), until taken.
     relocations: Mutex<Vec<(PathBuf, PathBuf)>>,
 }
@@ -170,7 +197,7 @@ impl Journal {
             )?;
         }
         Ok(Self {
-            conn: Mutex::new(conn),
+            conn: Arc::new(Mutex::new(conn)),
             relocations: Mutex::default(),
         })
     }
@@ -206,24 +233,25 @@ impl Journal {
             Ok::<_, rusqlite::Error>(id)
         })();
         written
-            .map(Pending)
+            .map(|id| Pending {
+                id,
+                conn: Arc::clone(&self.conn),
+                finished: false,
+            })
             .map_err(|e| io::Error::other(format!("Can't write the undo journal: {e}")))
     }
 
     /// Records what the operation did. An operation that did nothing leaves no entry and
     /// keeps what could be redone; one that did something ends it.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "taken by value so an entry can only be finished once"
-    )]
-    pub fn finish(&self, pending: Pending, steps: &[Step]) {
+    pub fn finish(&self, mut pending: Pending, steps: &[Step]) {
+        pending.finished = true;
         let conn = self.conn();
         let result = match (steps.is_empty(), serde_json::to_string(steps)) {
-            (true, _) => conn.execute("DELETE FROM journal WHERE id = ?1", params![pending.0]),
+            (true, _) => conn.execute("DELETE FROM journal WHERE id = ?1", params![pending.id]),
             (false, Ok(json)) => conn
                 .execute(
                     "UPDATE journal SET steps = ?2, state = 'done' WHERE id = ?1",
-                    params![pending.0, json],
+                    params![pending.id, json],
                 )
                 .and_then(|n| {
                     conn.execute(
@@ -235,7 +263,7 @@ impl Journal {
             // A path that isn't valid text can't be recorded, so it can't be undone.
             (false, Err(_)) => conn.execute(
                 "UPDATE journal SET state = 'interrupted' WHERE id = ?1",
-                params![pending.0],
+                params![pending.id],
             ),
         };
         if let Err(e) = result {
@@ -244,7 +272,7 @@ impl Journal {
             // session: its steps are unknown, so it is a cut-short entry.
             let _ = conn.execute(
                 "UPDATE journal SET state = 'interrupted' WHERE id = ?1",
-                params![pending.0],
+                params![pending.id],
             );
         }
     }
@@ -274,7 +302,25 @@ impl Journal {
         self.replay(Direction::Redo)
     }
 
+    #[cfg(test)]
+    fn undo_with(&self, trash: &dyn Fn(&Path) -> io::Result<()>) -> Result<String, String> {
+        self.replay_with(Direction::Undo, trash)
+    }
+
+    #[cfg(test)]
+    fn redo_with(&self, trash: &dyn Fn(&Path) -> io::Result<()>) -> Result<String, String> {
+        self.replay_with(Direction::Redo, trash)
+    }
+
     fn replay(&self, direction: Direction) -> Result<String, String> {
+        self.replay_with(direction, &real_trash)
+    }
+
+    fn replay_with(
+        &self,
+        direction: Direction,
+        trash: &dyn Fn(&Path) -> io::Result<()>,
+    ) -> Result<String, String> {
         let conn = self.conn();
         let (from_state, to_state, order, verb) = match direction {
             Direction::Undo => ("done", "undone", "DESC", "undo"),
@@ -293,18 +339,19 @@ impl Journal {
             ));
         }
         let entry = latest(&conn, from_state, order);
-        if matches!(direction, Direction::Undo) {
-            // Older operations may depend on what a cut-short one changed.
-            let cut_short = latest(&conn, "interrupted", "DESC");
-            if let Some(stopped) = cut_short.filter(|s| entry.as_ref().is_none_or(|e| s.id > e.id))
-            {
-                save(&conn, stopped.id, "dropped", &[]);
-                return Err(format!(
-                    "\"{}\" didn't finish, so earlier operations can't be undone safely. \
-                     Check its files, then undo again to go on.",
-                    stopped.label
-                ));
-            }
+        // Older operations may depend on what a cut-short one changed.
+        let cut_short = latest(&conn, "interrupted", "DESC");
+        if let Some(stopped) = cut_short.filter(|s| entry.as_ref().is_none_or(|e| s.ord > e.ord)) {
+            save(&conn, stopped.id, "dropped", &[]);
+            return Err(format!(
+                "\"{}\" didn't finish, so earlier operations can't be {} safely. \
+                 Check its files, then {verb} again to go on.",
+                stopped.label,
+                match direction {
+                    Direction::Undo => "undone",
+                    Direction::Redo => "redone",
+                }
+            ));
         }
         let Some(entry) = entry else {
             return Err(format!("Nothing to {verb}"));
@@ -330,8 +377,8 @@ impl Journal {
         let mut problems = Vec::new();
         for step in ordered {
             let result = match direction {
-                Direction::Undo => undo_step(step).map(|()| step.clone()),
-                Direction::Redo => redo_step(step, &in_use),
+                Direction::Undo => undo_step(step, trash).map(|()| step.clone()),
+                Direction::Redo => redo_step(step, &in_use, trash),
             };
             match result {
                 Ok(step) => done.push(step),
@@ -580,8 +627,12 @@ fn seal(path: &Path) -> Option<Seal> {
     })
 }
 
+fn real_trash(path: &Path) -> io::Result<()> {
+    ops::trash(&[path.to_path_buf()]).map_err(|e| trash_error(&e))
+}
+
 /// Reverses one step. Refuses, with a message, rather than overwrite or guess.
-fn undo_step(step: &Step) -> io::Result<()> {
+fn undo_step(step: &Step, trash: &dyn Fn(&Path) -> io::Result<()>) -> io::Result<()> {
     match step {
         Step::Rename { from, to, id } => {
             if !exists(to) {
@@ -622,7 +673,7 @@ fn undo_step(step: &Step) -> io::Result<()> {
                     name_of(path)
                 )));
             }
-            ops::trash(std::slice::from_ref(path)).map_err(|e| trash_error(&e))
+            trash(path)
         }
         // A file made by the operation goes to the trash, and only while it is empty.
         Step::CreateFile { path, id } => {
@@ -631,7 +682,7 @@ fn undo_step(step: &Step) -> io::Result<()> {
             if meta.len() > 0 {
                 return Err(changed(format!("\"{}\" has content now", name_of(path))));
             }
-            ops::trash(std::slice::from_ref(path)).map_err(|e| trash_error(&e))
+            trash(path)
         }
         // The copy goes to the trash, if it is still exactly what was copied; the
         // original is untouched.
@@ -658,7 +709,7 @@ fn undo_step(step: &Step) -> io::Result<()> {
                     name_of(to)
                 )));
             }
-            ops::trash(std::slice::from_ref(to)).map_err(|e| trash_error(&e))
+            trash(to)
         }
         Step::Made {
             path,
@@ -682,7 +733,7 @@ fn undo_step(step: &Step) -> io::Result<()> {
                     name_of(path)
                 )));
             }
-            ops::trash(std::slice::from_ref(path)).map_err(|e| trash_error(&e))
+            trash(path)
         }
         Step::Trash { original, id } => restore(original, id.as_deref()),
     }
@@ -690,7 +741,11 @@ fn undo_step(step: &Step) -> io::Result<()> {
 
 /// Does one step again. Returns the step as it is now: a name may have been made
 /// unique, and a trashed item has a new id. `in_use` are Recycle Bin ids already held.
-fn redo_step(step: &Step, in_use: &HashSet<String>) -> io::Result<Step> {
+fn redo_step(
+    step: &Step,
+    in_use: &HashSet<String>,
+    trash: &dyn Fn(&Path) -> io::Result<()>,
+) -> io::Result<Step> {
     match step {
         Step::Rename { from, to, .. } => {
             if !exists(from) {
@@ -738,7 +793,7 @@ fn redo_step(step: &Step, in_use: &HashSet<String>) -> io::Result<Step> {
             if !exists(original) {
                 return Err(gone(original));
             }
-            ops::trash(std::slice::from_ref(original)).map_err(|e| trash_error(&e))?;
+            trash(original)?;
             let id = trash_ids(std::slice::from_ref(original), now() - 5, in_use)
                 .into_iter()
                 .next()
@@ -1459,7 +1514,7 @@ mod tests {
         let t = tmp();
         let made = t.path().join("Merged.pdf");
         let step = Step::made(made.clone());
-        assert!(redo_step(&step, &HashSet::new()).is_err());
+        assert!(redo_step(&step, &HashSet::new(), &real_trash).is_err());
         assert!(!made.exists());
     }
 
@@ -1506,5 +1561,466 @@ mod tests {
         // Leave the Recycle Bin as it was.
         j.undo().unwrap();
         assert!(file.exists());
+    }
+
+    #[test]
+    fn crash_while_pending_blocks_undo_from_skipping_unknown_disk_state() {
+        let dir = tmp();
+        let (a, b, c) = (
+            dir.path().join("a.txt"),
+            dir.path().join("b.txt"),
+            dir.path().join("c.txt"),
+        );
+        std::fs::write(&c, "precious").unwrap();
+        let db = dir.path().join("journal.sqlite");
+        {
+            let journal = Journal::open(Some(&db)).unwrap();
+            done(&journal, "rename a->b", &[rename_step(&a, &b)]);
+            done(&journal, "rename b->c", &[rename_step(&b, &c)]);
+            // Simulate a hard crash while an operation is pending: Drop never runs,
+            // leaving state = 'pending' in SQLite until restart.
+            let pending = journal.begin("crashed move").unwrap();
+            std::mem::forget(pending);
+        }
+
+        let journal = Journal::open(Some(&db)).unwrap();
+        // First undo MUST stop at the interrupted entry without touching `c.txt`.
+        let err = journal.undo().unwrap_err();
+        assert!(err.contains("\"crashed move\" didn't finish"), "{err}");
+        assert!(c.exists() && !b.exists() && !a.exists());
+        assert_eq!(std::fs::read_to_string(&c).unwrap(), "precious");
+
+        // After the user acknowledges by undoing again, earlier entries unwind in order.
+        assert_eq!(journal.undo().unwrap(), "rename b->c");
+        assert!(b.exists() && !c.exists());
+        assert_eq!(journal.undo().unwrap(), "rename a->b");
+        assert!(a.exists() && !b.exists());
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "precious");
+    }
+
+    #[test]
+    fn panic_while_pending_marks_interrupted_instead_of_wedging_undo() {
+        let t = tmp();
+        let (a, b) = (t.path().join("a.txt"), t.path().join("b.txt"));
+        std::fs::write(&b, "data").unwrap();
+        let j = journal();
+        done(&j, "earlier rename", &[rename_step(&a, &b)]);
+
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _pending = j.begin("panicked copy").unwrap();
+            panic!("simulated worker panic");
+        }));
+        assert!(panicked.is_err());
+
+        // Drop converted the abandoned Pending into 'interrupted', NOT stuck 'pending'.
+        let err = j.undo().unwrap_err();
+        assert!(
+            err.contains("\"panicked copy\" didn't finish"),
+            "expected interrupted barrier, got: {err}"
+        );
+        assert!(
+            b.exists() && !a.exists(),
+            "earlier entry must not be undone yet"
+        );
+
+        // Second undo proceeds cleanly instead of being wedged forever.
+        assert_eq!(j.undo().unwrap(), "earlier rename");
+        assert!(a.exists() && !b.exists());
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "data");
+    }
+
+    #[test]
+    fn multiple_interrupted_entries_each_block_undo_in_order() {
+        let t = tmp();
+        let (a, b) = (t.path().join("a.txt"), t.path().join("b.txt"));
+        std::fs::write(&b, "keep").unwrap();
+        let db = t.path().join("journal.sqlite");
+        {
+            let j = Journal::open(Some(&db)).unwrap();
+            done(&j, "safe rename", &[rename_step(&a, &b)]);
+            std::mem::forget(j.begin("crash one").unwrap());
+            std::mem::forget(j.begin("crash two").unwrap());
+        }
+
+        let j = Journal::open(Some(&db)).unwrap();
+        let e1 = j.undo().unwrap_err();
+        assert!(e1.contains("\"crash two\" didn't finish"), "{e1}");
+        assert!(b.exists());
+
+        let e2 = j.undo().unwrap_err();
+        assert!(e2.contains("\"crash one\" didn't finish"), "{e2}");
+        assert!(b.exists());
+
+        assert_eq!(j.undo().unwrap(), "safe rename");
+        assert!(a.exists() && !b.exists());
+    }
+
+    #[test]
+    fn redo_stops_at_interrupted_entry_after_panic() {
+        let dir = tmp();
+        let (a, b) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+        std::fs::write(&b, "data").unwrap();
+        let j = journal();
+        done(&j, "rename", &[rename_step(&a, &b)]);
+        assert_eq!(j.undo().unwrap(), "rename");
+        assert!(a.exists() && !b.exists());
+
+        // A later operation panics without calling finish; redo must stop at it.
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _pending = j.begin("panicked move").unwrap();
+            panic!("worker crash");
+        }));
+        assert!(panicked.is_err());
+
+        let err = j.redo().unwrap_err();
+        assert!(err.contains("\"panicked move\" didn't finish"), "{err}");
+        assert!(
+            a.exists() && !b.exists(),
+            "undone rename must not be redone yet"
+        );
+
+        // Second redo proceeds after the user acknowledges the interrupted entry.
+        assert_eq!(j.redo().unwrap(), "rename");
+        assert!(b.exists() && !a.exists());
+    }
+
+    /// Deterministic PRNG for reproducible journal property-based tests (`SplitMix64`).
+    struct Rng(u64);
+
+    impl Rng {
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        fn usize(&mut self, bound: usize) -> usize {
+            usize::try_from(self.next_u64() % (bound as u64)).unwrap()
+        }
+    }
+
+    /// Local trash sink for fast, isolated property tests that never touch the real OS bin.
+    fn local_trash(bin: PathBuf) -> impl Fn(&Path) -> io::Result<()> {
+        let seq = std::sync::atomic::AtomicU64::new(0);
+        move |path: &Path| {
+            let n = seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let name = path
+                .file_name()
+                .map_or_else(|| "item".to_owned(), |s| s.to_string_lossy().into_owned());
+            std::fs::rename(path, bin.join(format!("{n}-{name}")))
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    enum ModelOp {
+        CreateFile { path: PathBuf },
+        CreateFolder { path: PathBuf },
+        Rename { from: PathBuf, to: PathBuf },
+        Move { from: PathBuf, to: PathBuf },
+        Copy { from: PathBuf, to: PathBuf },
+        Made { path: PathBuf },
+    }
+
+    /// Reference model tracking exact expected file contents, folders, and undo/redo stacks.
+    struct Model {
+        files: std::collections::BTreeMap<PathBuf, Vec<u8>>,
+        dirs: std::collections::BTreeSet<PathBuf>,
+        undo_stack: Vec<ModelOp>,
+        redo_stack: Vec<ModelOp>,
+    }
+
+    impl Model {
+        fn new() -> Self {
+            Self {
+                files: std::collections::BTreeMap::new(),
+                dirs: std::collections::BTreeSet::new(),
+                undo_stack: Vec::new(),
+                redo_stack: Vec::new(),
+            }
+        }
+
+        fn push(&mut self, op: ModelOp) {
+            self.undo_stack.push(op);
+            self.redo_stack.clear();
+        }
+
+        fn assert_matches_disk(&self, dirs: (&Path, &Path), context: &str) {
+            for (path, expected) in &self.files {
+                let actual = std::fs::read(path)
+                    .unwrap_or_else(|e| panic!("{context}: missing file {}: {e}", path.display()));
+                assert_eq!(
+                    &actual,
+                    expected,
+                    "{context}: content mismatch at {}",
+                    path.display()
+                );
+            }
+            for dir in &self.dirs {
+                assert!(dir.is_dir(), "{context}: missing folder {}", dir.display());
+            }
+            // Verify no unexpected leftover files or folders exist in the working dirs.
+            for root in [dirs.0, dirs.1] {
+                for entry in std::fs::read_dir(root).unwrap() {
+                    let path = entry.unwrap().path();
+                    assert!(
+                        self.files.contains_key(&path) || self.dirs.contains(&path),
+                        "{context}: unexpected leftover on disk: {}",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
+
+    fn apply_model_undo(model: &mut Model, op: &ModelOp) {
+        match op {
+            ModelOp::CreateFile { path }
+            | ModelOp::Copy { to: path, .. }
+            | ModelOp::Made { path } => {
+                model.files.remove(path);
+            }
+            ModelOp::CreateFolder { path } => {
+                model.dirs.remove(path);
+            }
+            ModelOp::Rename { from, to } | ModelOp::Move { from, to } => {
+                let body = model.files.remove(to).expect("moved/renamed file in model");
+                model.files.insert(from.clone(), body);
+            }
+        }
+    }
+
+    fn apply_model_redo(model: &mut Model, op: &ModelOp) {
+        match op {
+            ModelOp::CreateFile { path } => {
+                model.files.insert(path.clone(), Vec::new());
+            }
+            ModelOp::CreateFolder { path } => {
+                model.dirs.insert(path.clone());
+            }
+            ModelOp::Rename { from, to } | ModelOp::Move { from, to } => {
+                let body = model.files.remove(from).expect("source file in model");
+                model.files.insert(to.clone(), body);
+            }
+            ModelOp::Copy { from, to } => {
+                let body = model.files.get(from).expect("copy source in model").clone();
+                model.files.insert(to.clone(), body);
+            }
+            ModelOp::Made { .. } => unreachable!("Made entries are never redone"),
+        }
+    }
+
+    fn run_random_journal_step(
+        rng: &mut Rng,
+        j: &Journal,
+        model: &mut Model,
+        dirs: (&Path, &Path),
+        trash: &dyn Fn(&Path) -> io::Result<()>,
+        seq: &mut usize,
+        ctx: &str,
+    ) {
+        let (dir_a, dir_b) = dirs;
+        *seq += 1;
+        let id = *seq;
+        match rng.usize(8) {
+            0 => {
+                let parent = if rng.usize(2) == 0 { dir_a } else { dir_b };
+                let path = ops::create_file(parent, &format!("new_{id}.txt")).unwrap();
+                done(j, "CreateFile", &[Step::create_file(path.clone())]);
+                model.files.insert(path.clone(), Vec::new());
+                model.push(ModelOp::CreateFile { path });
+            }
+            1 => {
+                let parent = if rng.usize(2) == 0 { dir_a } else { dir_b };
+                let path = ops::create_folder(parent, &format!("dir_{id}")).unwrap();
+                done(j, "CreateFolder", &[Step::create_folder(path.clone())]);
+                model.dirs.insert(path.clone());
+                model.push(ModelOp::CreateFolder { path });
+            }
+            2 if !model.files.is_empty() => {
+                let keys: Vec<PathBuf> = model.files.keys().cloned().collect();
+                let from = keys[rng.usize(keys.len())].clone();
+                let to = ops::rename(&from, &format!("ren_{id}.txt")).unwrap();
+                done(j, "Rename", &[Step::rename(from.clone(), to.clone())]);
+                let body = model.files.remove(&from).unwrap();
+                model.files.insert(to.clone(), body);
+                model.push(ModelOp::Rename { from, to });
+            }
+            3 if !model.files.is_empty() => {
+                let keys: Vec<PathBuf> = model.files.keys().cloned().collect();
+                let from = keys[rng.usize(keys.len())].clone();
+                let dest = if from.parent() == Some(dir_a) {
+                    dir_b
+                } else {
+                    dir_a
+                };
+                let moved = ops::move_into(std::slice::from_ref(&from), dest).unwrap();
+                let to = moved.paths[0].clone();
+                done(j, "Move", &[Step::moved(from.clone(), to.clone())]);
+                let body = model.files.remove(&from).unwrap();
+                model.files.insert(to.clone(), body);
+                model.push(ModelOp::Move { from, to });
+            }
+            4 if !model.files.is_empty() => {
+                let keys: Vec<PathBuf> = model.files.keys().cloned().collect();
+                let from = keys[rng.usize(keys.len())].clone();
+                let dest = if rng.usize(2) == 0 { dir_a } else { dir_b };
+                let copied = ops::copy_into(std::slice::from_ref(&from), dest).unwrap();
+                let to = copied.paths[0].clone();
+                done(j, "Copy", &[Step::copied(from.clone(), to.clone())]);
+                let body = model.files[&from].clone();
+                model.files.insert(to.clone(), body);
+                model.push(ModelOp::Copy { from, to });
+            }
+            5 if !model.files.is_empty() => {
+                let keys: Vec<PathBuf> = model.files.keys().cloned().collect();
+                let source = keys[rng.usize(keys.len())].clone();
+                let payload = format!("tool-output-{id}").into_bytes();
+                let path = ops::made::write_new(dir_a, &format!("out_{id}.pdf"), &payload).unwrap();
+                done(j, "Made", &[Step::made_from(path.clone(), vec![source])]);
+                model.files.insert(path.clone(), payload);
+                model.push(ModelOp::Made { path });
+            }
+            6 if !model.undo_stack.is_empty() => {
+                let op = model.undo_stack.pop().unwrap();
+                j.undo_with(trash)
+                    .unwrap_or_else(|e| panic!("{ctx}: undo {op:?} failed: {e}"));
+                apply_model_undo(model, &op);
+                model.redo_stack.push(op);
+            }
+            7 if !model.redo_stack.is_empty() => {
+                let op = model.redo_stack.pop().unwrap();
+                if matches!(op, ModelOp::Made { .. }) {
+                    let err = j.redo_with(trash).unwrap_err();
+                    assert!(err.contains("can't be redone"), "{ctx}: {err}");
+                } else {
+                    j.redo_with(trash)
+                        .unwrap_or_else(|e| panic!("{ctx}: redo {op:?} failed: {e}"));
+                    apply_model_redo(model, &op);
+                    model.undo_stack.push(op);
+                }
+            }
+            _ => {}
+        }
+        model.assert_matches_disk(dirs, ctx);
+    }
+
+    #[test]
+    fn property_undo_redo_sequences_preserve_content_and_respect_seals() {
+        let mut rng = Rng(0x1004_A100_1340_0003);
+        for seed in 0..35 {
+            let t = tmp();
+            let dir_a = t.path().join("a");
+            let dir_b = t.path().join("b");
+            let bin = t.path().join("bin");
+            std::fs::create_dir_all(&dir_a).unwrap();
+            std::fs::create_dir_all(&dir_b).unwrap();
+            std::fs::create_dir_all(&bin).unwrap();
+            let trash = local_trash(bin);
+            let j = journal();
+            let mut model = Model::new();
+
+            // Seed with two files holding distinct content.
+            for i in 0..2 {
+                let p = dir_a.join(format!("seed_{i}.txt"));
+                let body = format!("seed-content-{seed}-{i}").into_bytes();
+                std::fs::write(&p, &body).unwrap();
+                model.files.insert(p, body);
+            }
+
+            let mut seq = 0_usize;
+            for step_idx in 0..25 {
+                let ctx = format!("seed={seed} step={step_idx}");
+                run_random_journal_step(
+                    &mut rng,
+                    &j,
+                    &mut model,
+                    (&dir_a, &dir_b),
+                    &trash,
+                    &mut seq,
+                    &ctx,
+                );
+            }
+
+            // Unwind the entire remaining undo stack to verify every entry reverses cleanly.
+            while let Some(op) = model.undo_stack.pop() {
+                let ctx = format!("seed={seed} unwind {op:?}");
+                j.undo_with(&trash).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                apply_model_undo(&mut model, &op);
+                model.assert_matches_disk((&dir_a, &dir_b), &ctx);
+            }
+        }
+    }
+
+    #[test]
+    fn property_seal_and_content_checks_block_destructive_undo_after_edits() {
+        let mut rng = Rng(0x5EA1_C4EC_1340_0004);
+        for case in 0..30 {
+            let t = tmp();
+            let bin = t.path().join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            let trash = local_trash(bin);
+            let j = journal();
+
+            let src = t.path().join("orig.txt");
+            let orig_bytes = format!("original-{case}-{}", rng.next_u64()).into_bytes();
+            std::fs::write(&src, &orig_bytes).unwrap();
+
+            match rng.usize(4) {
+                0 => {
+                    // Edited Copy: seal mismatch must block undo and preserve edits.
+                    let copied = ops::copy_into(std::slice::from_ref(&src), t.path()).unwrap();
+                    let copy_path = copied.paths[0].clone();
+                    done(&j, "Copy", &[Step::copied(src.clone(), copy_path.clone())]);
+                    let edited = format!("edited-copy-{case}-extra").into_bytes();
+                    std::fs::write(&copy_path, &edited).unwrap();
+
+                    let err = j.undo_with(&trash).unwrap_err();
+                    assert!(err.contains("can't tell that"), "case {case}: {err}");
+                    assert_eq!(std::fs::read(&copy_path).unwrap(), edited);
+                }
+                1 => {
+                    // Edited Made output: seal mismatch must block undo and preserve edits.
+                    let made_path = ops::made::write_new(t.path(), "out.pdf", b"initial").unwrap();
+                    done(
+                        &j,
+                        "Made",
+                        &[Step::made_from(made_path.clone(), vec![src.clone()])],
+                    );
+                    let edited = format!("edited-made-{case}-longer").into_bytes();
+                    std::fs::write(&made_path, &edited).unwrap();
+
+                    let err = j.undo_with(&trash).unwrap_err();
+                    assert!(err.contains("can't tell that"), "case {case}: {err}");
+                    assert_eq!(std::fs::read(&made_path).unwrap(), edited);
+                }
+                2 => {
+                    // Made output whose source was removed: sole-copy guard must block undo.
+                    let made_path = ops::made::write_new(t.path(), "out.zip", b"zipdata").unwrap();
+                    done(
+                        &j,
+                        "Made",
+                        &[Step::made_from(made_path.clone(), vec![src.clone()])],
+                    );
+                    std::fs::remove_file(&src).unwrap();
+
+                    let err = j.undo_with(&trash).unwrap_err();
+                    assert!(err.contains("only copy"), "case {case}: {err}");
+                    assert_eq!(std::fs::read(&made_path).unwrap(), b"zipdata");
+                }
+                _ => {
+                    // Newly created empty file that gained content: must block undo.
+                    let created = ops::create_file(t.path(), "draft.txt").unwrap();
+                    done(&j, "CreateFile", &[Step::create_file(created.clone())]);
+                    let user_text = format!("user-draft-{case}").into_bytes();
+                    std::fs::write(&created, &user_text).unwrap();
+
+                    let err = j.undo_with(&trash).unwrap_err();
+                    assert!(err.contains("has content now"), "case {case}: {err}");
+                    assert_eq!(std::fs::read(&created).unwrap(), user_text);
+                }
+            }
+        }
     }
 }
