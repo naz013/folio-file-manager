@@ -579,7 +579,7 @@ mod tests {
             for i in &items {
                 assert!(!i.id.contains('/') && !i.id.is_empty());
                 assert_ne!(i.id, ".DS_Store");
-                assert!(i.original.is_empty());
+                assert_eq!(i.original, "");
             }
             // Latest first.
             assert!(items.windows(2).all(|w| w[0].deleted >= w[1].deleted));
