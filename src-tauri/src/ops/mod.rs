@@ -20,14 +20,9 @@ mod noclobber;
 pub mod pdf;
 pub mod progress;
 
-/// Moves `paths` to the OS trash, all or none: if the bin of any of them can't take it (no
-/// bin on its volume, already in a bin, or too big for the room left) nothing is moved and
-/// an error says so, because the shell would delete it for good without asking (ADR 0003).
-/// A job that wants to carry on with the rest screens first and calls [`trash_screened`].
-pub fn trash(paths: &[PathBuf]) -> Result<(), trash::Error> {
-    if paths.is_empty() {
-        return Ok(());
-    }
+/// Screens `paths` all-or-none against their volumes' Recycle Bins, returning the held
+/// reservation if every path fits, or an error naming the ones held back.
+fn screen_all(paths: &[PathBuf]) -> Result<bin_guard::Screened<'static>, trash::Error> {
     let screened = bin_guard::screen(paths.to_vec());
     if screened.go.len() != paths.len() {
         let held: Vec<String> = paths
@@ -53,6 +48,42 @@ pub fn trash(paths: &[PathBuf]) -> Result<(), trash::Error> {
                 held.join("\", \"")
             ),
         });
+    }
+    Ok(screened)
+}
+
+/// Moves `paths` to the OS trash, all or none: if the bin of any of them can't take it (no
+/// bin on its volume, already in a bin, or too big for the room left) nothing is moved and
+/// an error says so, because the shell would delete it for good without asking (ADR 0003).
+/// A job that wants to carry on with the rest screens first and calls [`trash_screened`].
+pub fn trash(paths: &[PathBuf]) -> Result<(), trash::Error> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let screened = screen_all(paths)?;
+    trash_screened(&screened.go)
+}
+
+/// Like [`trash`], but also re-verifies each item's file identity while holding the bin
+/// reservation so an item swapped since the conflict dialog was shown is never trashed.
+pub fn trash_verified(targets: &[(PathBuf, String)]) -> Result<(), trash::Error> {
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let paths: Vec<PathBuf> = targets.iter().map(|(p, _)| p.clone()).collect();
+    let screened = screen_all(&paths)?;
+    for (path, expected_id) in targets {
+        if identity(path).as_deref() != Some(expected_id.as_str()) {
+            let name = path
+                .file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy();
+            return Err(trash::Error::Unknown {
+                description: format!(
+                    "\"{name}\" changed since it was shown, so it was not replaced"
+                ),
+            });
+        }
     }
     trash_screened(&screened.go)
 }
@@ -1452,6 +1483,20 @@ mod tests {
         let moved = move_into(std::slice::from_ref(&f), &dest).unwrap().paths;
         assert_eq!(moved[0], dest.join("f.txt"));
         assert!(!f.exists() && moved[0].exists());
+    }
+
+    #[test]
+    fn trash_verified_refuses_when_identity_does_not_match_and_keeps_file() {
+        let dir = tmp();
+        let f = dir.path().join("keep.txt");
+        fs::write(&f, "precious").unwrap();
+
+        let err = trash_verified(&[(f.clone(), "stale-identity".to_owned())]).unwrap_err();
+        assert!(
+            err.to_string().contains("changed since it was shown"),
+            "{err}"
+        );
+        assert_eq!(fs::read_to_string(&f).unwrap(), "precious");
     }
 }
 

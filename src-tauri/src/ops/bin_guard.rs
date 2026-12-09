@@ -53,14 +53,16 @@ fn size_up_to(path: &Path, cap: u64) -> u64 {
     if meta.is_file() {
         return meta.len();
     }
-    if !meta.is_dir() {
+    if !meta.is_dir() || crate::cleanup::cloud_only_attributes(&meta) {
         return 0;
     }
     let mut total = 0_u64;
     let mut folders = vec![path.to_path_buf()];
     while let Some(dir) = folders.pop() {
-        let Ok(read) = std::fs::read_dir(&dir) else {
-            continue;
+        let read = match std::fs::read_dir(&dir) {
+            Ok(read) => read,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return cap.saturating_add(1),
         };
         for entry in read.flatten() {
             let Ok(m) = std::fs::symlink_metadata(entry.path()) else {
@@ -71,7 +73,7 @@ fn size_up_to(path: &Path, cap: u64) -> u64 {
                 if total > cap {
                     return total;
                 }
-            } else if m.is_dir() {
+            } else if m.is_dir() && !crate::cleanup::cloud_only_attributes(&m) {
                 folders.push(entry.path());
             }
         }
@@ -92,6 +94,25 @@ pub struct Held(Mutex<Counts>);
 struct Counts {
     held: HashMap<String, u64>,
     given_back: HashMap<String, u64>,
+}
+
+impl Counts {
+    fn used_since(&self, key: &str, back_then: u64) -> u64 {
+        self.held.get(key).copied().unwrap_or(0).saturating_add(
+            self.given_back
+                .get(key)
+                .copied()
+                .unwrap_or(0)
+                .saturating_sub(back_then),
+        )
+    }
+}
+
+fn is_in_bin(path: &Path, real_parent: Option<&Path>) -> bool {
+    in_bin(path)
+        || real_parent
+            .zip(path.file_name())
+            .is_some_and(|(real, name)| in_bin(&real.join(name)))
 }
 
 impl Held {
@@ -182,13 +203,7 @@ pub fn screen_with(
             // Where the shell will find it: links followed, short names spelled out.
             real: std::fs::canonicalize(&folder).ok(),
         });
-        let inside = in_bin(&path)
-            || here
-                .real
-                .as_ref()
-                .zip(path.file_name())
-                .is_some_and(|(real, name)| in_bin(&real.join(name)));
-        if inside {
+        if is_in_bin(&path, here.real.as_deref()) {
             no_bin += 1;
             continue;
         }
@@ -204,13 +219,7 @@ pub fn screen_with(
         };
         let size = size_up_to(&path, room);
         let mut all = held.lock();
-        let used = all.held.get(&key).copied().unwrap_or(0).saturating_add(
-            all.given_back
-                .get(&key)
-                .copied()
-                .unwrap_or(0)
-                .saturating_sub(back_then),
-        );
+        let used = all.used_since(&key, back_then);
         if size > room.saturating_sub(used) {
             no_room += 1;
             continue;
@@ -225,6 +234,42 @@ pub fn screen_with(
         no_room,
         _room: reservation,
     }
+}
+
+/// Whether `path` can be moved to its volume's Recycle Bin right now, without reserving
+/// room in `held`. Uses the same checks as [`screen_with`]: not already in a bin (even
+/// through a link), the volume has a bin, and `path` fits in the room left after what
+/// running jobs have set aside.
+pub fn fits_in_bin_with(
+    held: &Held,
+    path: &Path,
+    key_of: impl Fn(&Path) -> String,
+    room_of: impl Fn(&Path) -> Option<u64>,
+) -> bool {
+    let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let real = std::fs::canonicalize(&folder).ok();
+    if is_in_bin(path, real.as_deref()) {
+        return false;
+    }
+    let key = key_of(path);
+    // Noted before the room is read, so nothing given back after it is missed.
+    let back_then = held.lock().given_back.get(&key).copied().unwrap_or(0);
+    let Some(room) = room_of(path) else {
+        return false;
+    };
+    let size = size_up_to(path, room);
+    let used = held.lock().used_since(&key, back_then);
+    size <= room.saturating_sub(used)
+}
+
+/// [`fits_in_bin_with`] for the bins of this computer and what all jobs here have set aside.
+pub fn fits_in_bin(path: &Path) -> bool {
+    fits_in_bin_with(
+        &HELD,
+        path,
+        |p| crate::platform::bin_volume(p).key,
+        crate::platform::recycle_limit,
+    )
 }
 
 /// [`screen_with`] for the bins of this computer and what all jobs here have set aside.
@@ -441,5 +486,45 @@ mod tests {
         }
         #[cfg(windows)]
         assert!(!in_bin(Path::new("D:\\stuff\\.Trash\\x")));
+    }
+
+    #[test]
+    fn fits_in_bin_respects_no_bin_room_and_held_without_mutating_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = file(dir.path(), "item", 60);
+        let held = Held::new();
+
+        assert!(!fits_in_bin_with(&held, &f, |_| "v".into(), |_| None));
+        assert!(!fits_in_bin_with(&held, &f, |_| "v".into(), |_| Some(50)));
+        assert!(fits_in_bin_with(&held, &f, |_| "v".into(), |_| Some(60)));
+        // Read-only check must not reserve or record anything as given_back.
+        assert!(held.lock().held.is_empty());
+        assert!(held.lock().given_back.is_empty());
+
+        // An active reservation reduces the remaining room seen by fits_in_bin_with.
+        let _active = screen_in(&held, vec![file(dir.path(), "busy", 50)], Some(100));
+        assert!(!fits_in_bin_with(&held, &f, |_| "v".into(), |_| Some(100)));
+        assert!(fits_in_bin_with(&held, &f, |_| "v".into(), |_| Some(110)));
+    }
+
+    #[test]
+    fn fits_in_bin_counts_room_given_back_during_room_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = file(dir.path(), "a", 60);
+        let b = file(dir.path(), "b", 60);
+        let held = Held::new();
+        let first = std::cell::RefCell::new(Some(screen_in(&held, vec![a], Some(100))));
+
+        // First job finishes (giving back 60 bytes) while room_of is reading a stale 100.
+        let fits = fits_in_bin_with(
+            &held,
+            &b,
+            |_| "v".into(),
+            |_| {
+                drop(first.borrow_mut().take());
+                Some(100)
+            },
+        );
+        assert!(!fits, "room released after snapshot must still count");
     }
 }

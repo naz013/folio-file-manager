@@ -8,7 +8,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use super::{comparable, noclobber};
+use super::{bin_guard, comparable, noclobber};
 
 /// An item and the existing one with its name, for the UI to compare.
 #[derive(Debug, Serialize)]
@@ -28,8 +28,9 @@ pub struct Conflict {
     /// Identity of the existing item as shown, so a replace can refuse if another item has
     /// taken its place by the time the operation runs.
     pub existing_id: Option<String>,
-    /// Whether the existing item may be replaced. Not when it is the item itself, holds
-    /// it, or holds the destination: sending it to the Recycle Bin would take those too.
+    /// Whether the existing item may be replaced. False when identities are unavailable,
+    /// the volume has no Recycle Bin or not enough room in it, or replacing would trash
+    /// the source, another item in the batch, or the destination.
     pub can_replace: bool,
 }
 
@@ -37,13 +38,22 @@ pub struct Conflict {
 /// don't collide with themselves: copying them there makes a numbered copy, and moving
 /// them is a no-op.
 pub fn find(sources: &[PathBuf], dest: &Path) -> Vec<Conflict> {
+    find_with(sources, dest, bin_guard::fits_in_bin)
+}
+
+fn find_with(sources: &[PathBuf], dest: &Path, can_trash: impl Fn(&Path) -> bool) -> Vec<Conflict> {
     sources
         .iter()
-        .filter_map(|source| conflict(source, dest, sources))
+        .filter_map(|source| conflict(source, dest, sources, &can_trash))
         .collect()
 }
 
-fn conflict(source: &Path, dest: &Path, all: &[PathBuf]) -> Option<Conflict> {
+fn conflict(
+    source: &Path,
+    dest: &Path,
+    all: &[PathBuf],
+    can_trash: &impl Fn(&Path) -> bool,
+) -> Option<Conflict> {
     let name = source.file_name()?;
     let from_dest = source
         .parent()
@@ -61,7 +71,7 @@ fn conflict(source: &Path, dest: &Path, all: &[PathBuf]) -> Option<Conflict> {
             .and_then(|d| i64::try_from(d.as_millis()).ok())
     };
     Some(Conflict {
-        can_replace: can_replace(source, &existing, dest, all),
+        can_replace: can_replace(source, &existing, dest, all, can_trash),
         existing_id: super::identity(&existing),
         source: source.to_path_buf(),
         name: name.to_string_lossy().into_owned(),
@@ -83,43 +93,19 @@ fn conflict(source: &Path, dest: &Path, all: &[PathBuf]) -> Option<Conflict> {
     })
 }
 
-/// Whether the Recycle Bin can take things from the drive of `path`. A network drive has
-/// none, and what is trashed there may be deleted for good.
-#[cfg(windows)]
-fn has_recycle_bin(path: &Path) -> bool {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
-    use windows::core::PCWSTR;
-    const DRIVE_REMOTE: u32 = 4;
-    let Ok(full) = std::path::absolute(path) else {
-        return false;
-    };
-    let mut root: Vec<u16> = full.as_os_str().encode_wide().collect();
-    // "C:\" or "\\server\share\": the volume root the call wants.
-    let keep = if root.get(1) == Some(&u16::from(b':')) {
-        3
-    } else {
-        // A network path has no drive letter.
-        return false;
-    };
-    root.truncate(keep);
-    root.push(0);
-    // SAFETY: `root` is NUL-terminated and outlives the call.
-    unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) != DRIVE_REMOTE }
-}
-
-#[cfg(not(windows))]
-fn has_recycle_bin(_path: &Path) -> bool {
-    true
-}
-
-fn can_replace(source: &Path, existing: &Path, dest: &Path, all: &[PathBuf]) -> bool {
+fn can_replace(
+    source: &Path,
+    existing: &Path,
+    dest: &Path,
+    all: &[PathBuf],
+    can_trash: &impl Fn(&Path) -> bool,
+) -> bool {
     // Without identities the existing item can't be told apart from the source, and
-    // without a bin it would not be recoverable.
+    // without a bin that can hold it, it would not be recoverable.
     if super::identity(source).is_none() || super::identity(existing).is_none() {
         return false;
     }
-    if !has_recycle_bin(existing) {
+    if !can_trash(existing) {
         return false;
     }
     if noclobber::same_file(source, existing).unwrap_or(true) {
@@ -136,53 +122,75 @@ fn can_replace(source: &Path, existing: &Path, dest: &Path, all: &[PathBuf]) -> 
         inner.starts_with(outer)
             || matches!((real(inner), real(outer)), (Some(i), Some(o)) if i.starts_with(&o))
     };
-    // The existing item must not be, or hold, any of the items being copied or moved.
+    // The existing item must not be, or hold, any of the items being copied or moved,
+    // and the source must not hold the destination (which would fail right after trashing).
     let holds_another = all
         .iter()
         .filter_map(|other| comparable(other).ok())
         .any(|other| holds(&other, &existing));
-    !holds(&source, &existing) && !holds(&dest, &existing) && !holds_another
+    !holds(&source, &existing)
+        && !holds(&dest, &existing)
+        && !holds(&dest, &source)
+        && !holds_another
 }
 
 /// The existing items to send to the Recycle Bin for the sources the user chose to
-/// `replace`, each with the identity of the item they were shown (if any). Every one
-/// must be a real collision that may be replaced, and still the item that was shown.
+/// `replace`, each paired with the verified identity of the item they were shown. Every
+/// one must be a real collision that may be replaced, and still the exact item shown.
 pub fn to_replace(
     sources: &[PathBuf],
     replace: &[(PathBuf, Option<String>)],
     dest: &Path,
-) -> io::Result<Vec<PathBuf>> {
-    let found = find(sources, dest);
-    let mut doomed: Vec<PathBuf> = replace
-        .iter()
-        .map(|(source, shown)| {
-            let c = found.iter().find(|c| &c.source == source).ok_or_else(|| {
-                io::Error::new(
-                    ErrorKind::InvalidInput,
-                    format!("Nothing to replace for \"{}\"", source.display()),
-                )
-            })?;
-            if shown.is_some() && c.existing_id != *shown {
-                Err(io::Error::new(
-                    ErrorKind::InvalidInput,
-                    format!(
-                        "\"{}\" changed since it was shown, so it was not replaced",
-                        c.name
-                    ),
-                ))
-            } else if c.can_replace {
-                Ok(c.existing.clone())
-            } else {
-                Err(io::Error::new(
-                    ErrorKind::InvalidInput,
-                    format!("\"{}\" can't be replaced by this", c.name),
-                ))
-            }
-        })
-        .collect::<io::Result<_>>()?;
-    // The same item twice (duplicate sources) is trashed once.
-    doomed.sort();
-    doomed.dedup();
+) -> io::Result<Vec<(PathBuf, String)>> {
+    to_replace_with(sources, replace, dest, bin_guard::fits_in_bin)
+}
+
+fn to_replace_with(
+    sources: &[PathBuf],
+    replace: &[(PathBuf, Option<String>)],
+    dest: &Path,
+    can_trash: impl Fn(&Path) -> bool,
+) -> io::Result<Vec<(PathBuf, String)>> {
+    let found = find_with(sources, dest, can_trash);
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut doomed: Vec<(PathBuf, String)> = Vec::new();
+    for (source, shown) in replace {
+        let c = found.iter().find(|c| &c.source == source).ok_or_else(|| {
+            io::Error::new(
+                ErrorKind::InvalidInput,
+                format!("Nothing to replace for \"{}\"", source.display()),
+            )
+        })?;
+        if !c.can_replace {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                format!("\"{}\" can't be replaced by this", c.name),
+            ));
+        }
+        let Some(shown_id) = shown.as_deref() else {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                format!(
+                    "\"{}\" could not be verified, so it was not replaced",
+                    c.name
+                ),
+            ));
+        };
+        if c.existing_id.as_deref() != Some(shown_id) {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                format!(
+                    "\"{}\" changed since it was shown, so it was not replaced",
+                    c.name
+                ),
+            ));
+        }
+        // The same existing item (duplicate sources or case-differing spellings on
+        // case-insensitive volumes) is trashed once.
+        if seen_ids.insert(shown_id.to_owned()) {
+            doomed.push((c.existing.clone(), shown_id.to_owned()));
+        }
+    }
     Ok(doomed)
 }
 
@@ -266,9 +274,16 @@ mod tests {
         file(&t.path().join("dest").join("b.txt"), "old b");
         let dest = t.path().join("dest");
 
-        let chosen = [(a.clone(), None)];
+        let found = find(&[a.clone(), b.clone()], &dest);
+        let a_id = found
+            .iter()
+            .find(|c| c.source == a)
+            .unwrap()
+            .existing_id
+            .clone();
+        let chosen = [(a.clone(), a_id.clone())];
         let doomed = to_replace(&[a.clone(), b.clone()], &chosen, &dest).unwrap();
-        assert_eq!(doomed, [dest.join("a.txt")]);
+        assert_eq!(doomed, [(dest.join("a.txt"), a_id.unwrap())]);
 
         let stranger = t.path().join("elsewhere.txt");
         assert!(to_replace(&[a, b], &[(stranger, None)], &dest).is_err());
@@ -320,10 +335,125 @@ mod tests {
         let src = file(&t.path().join("s").join("f.txt"), "new");
         file(&t.path().join("dest").join("f.txt"), "old");
         let dest = t.path().join("dest");
-        let chosen = [(src.clone(), None), (src.clone(), None)];
+        let id = find(std::slice::from_ref(&src), &dest)[0]
+            .existing_id
+            .clone();
+        let chosen = [(src.clone(), id.clone()), (src.clone(), id.clone())];
 
         let doomed = to_replace(&[src.clone(), src], &chosen, &dest).unwrap();
 
-        assert_eq!(doomed, [dest.join("f.txt")]);
+        assert_eq!(doomed, [(dest.join("f.txt"), id.unwrap())]);
+    }
+
+    #[test]
+    fn replace_refuses_when_shown_identity_is_missing() {
+        let t = tmp();
+        let src = file(&t.path().join("s").join("f.txt"), "new");
+        file(&t.path().join("dest").join("f.txt"), "old");
+        let dest = t.path().join("dest");
+
+        let err =
+            to_replace(std::slice::from_ref(&src), &[(src.clone(), None)], &dest).unwrap_err();
+
+        assert!(err.to_string().contains("could not be verified"), "{err}");
+    }
+
+    #[test]
+    fn replace_refuses_when_shown_identity_does_not_match() {
+        let t = tmp();
+        let src = file(&t.path().join("s").join("f.txt"), "new");
+        file(&t.path().join("dest").join("f.txt"), "old");
+        let dest = t.path().join("dest");
+
+        let chosen = [(src.clone(), Some("wrong-id".to_owned()))];
+        let err = to_replace(std::slice::from_ref(&src), &chosen, &dest).unwrap_err();
+
+        assert!(
+            err.to_string().contains("changed since it was shown"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn volume_without_bin_or_room_cannot_be_replaced() {
+        let t = tmp();
+        let src = file(&t.path().join("s").join("f.txt"), "new");
+        let existing = file(&t.path().join("dest").join("f.txt"), "old content");
+        let dest = t.path().join("dest");
+        let id = super::super::identity(&existing);
+        assert!(id.is_some());
+
+        // Simulates a removable drive, disabled bin, or item larger than bin room.
+        let found = find_with(std::slice::from_ref(&src), &dest, |_| false);
+        assert_eq!(found.len(), 1);
+        assert!(!found[0].can_replace);
+
+        let err = to_replace_with(
+            std::slice::from_ref(&src),
+            &[(src.clone(), id)],
+            &dest,
+            |_| false,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("can't be replaced"), "{err}");
+    }
+
+    #[test]
+    fn conflict_check_uses_bin_guard_room_limit() {
+        let t = tmp();
+        let src = file(&t.path().join("s").join("f.txt"), "new");
+        file(&t.path().join("dest").join("f.txt"), "0123456789");
+        let dest = t.path().join("dest");
+        let held = bin_guard::Held::new();
+
+        let no_bin = find_with(std::slice::from_ref(&src), &dest, |p| {
+            bin_guard::fits_in_bin_with(&held, p, |_| "v".into(), |_| None)
+        });
+        assert!(!no_bin[0].can_replace);
+
+        let too_small = find_with(std::slice::from_ref(&src), &dest, |p| {
+            bin_guard::fits_in_bin_with(&held, p, |_| "v".into(), |_| Some(5))
+        });
+        assert!(!too_small[0].can_replace);
+
+        let fits = find_with(std::slice::from_ref(&src), &dest, |p| {
+            bin_guard::fits_in_bin_with(&held, p, |_| "v".into(), |_| Some(10))
+        });
+        assert!(fits[0].can_replace);
+    }
+
+    #[test]
+    fn can_replace_refuses_when_dest_is_inside_source() {
+        let t = tmp();
+        let src = t.path().join("foo");
+        let dest = src.join("sub");
+        file(&dest.join("foo").join("inside.txt"), "x");
+
+        let found = find(std::slice::from_ref(&src), &dest);
+        assert_eq!(found.len(), 1);
+        assert!(
+            !found[0].can_replace,
+            "copying/moving a folder into itself must not trash anything first"
+        );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn to_replace_deduplicates_case_differing_aliases_to_same_existing_file() {
+        let t = tmp();
+        let upper = file(&t.path().join("a").join("Report.pdf"), "1");
+        let lower = file(&t.path().join("b").join("report.pdf"), "2");
+        file(&t.path().join("dest").join("report.pdf"), "old");
+        let dest = t.path().join("dest");
+
+        let found = find(&[upper.clone(), lower.clone()], &dest);
+        assert_eq!(found.len(), 2);
+        let chosen: Vec<_> = found
+            .iter()
+            .map(|c| (c.source.clone(), c.existing_id.clone()))
+            .collect();
+
+        let doomed = to_replace(&[upper, lower], &chosen, &dest).unwrap();
+        assert_eq!(doomed.len(), 1, "same existing file must be trashed once");
     }
 }

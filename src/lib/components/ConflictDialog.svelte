@@ -87,7 +87,7 @@
         Replace moves the existing item to the Recycle Bin.
       {:else}
         This one can’t be replaced here: it is, or holds, the item itself, or the drive has no
-        Recycle Bin.
+        Recycle Bin or not enough room in it.
       {/if}
     </p>
 

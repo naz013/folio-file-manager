@@ -489,15 +489,19 @@ fn begin(journal: &Journal, label: &str) -> Result<journal::Pending, String> {
     journal.begin(label).map_err(|e| e.to_string())
 }
 
-/// Moves `targets` to the Recycle Bin, all or none (see [`ops::trash`]), and returns the
-/// result with the journal steps for whatever really left its place, even when the call
-/// reported an error.
-fn trash_with_steps(journal: &Journal, targets: &[PathBuf]) -> (CmdResult<()>, Vec<Step>) {
-    trash_steps(journal, targets, ops::trash)
+/// Moves `targets` to the Recycle Bin after screening room and re-verifying each item's
+/// file identity (see [`ops::trash_verified`]), returning the recorded `Step::Trash`
+/// entries for whatever left its place.
+fn trash_verified_with_steps(
+    journal: &Journal,
+    targets: &[(PathBuf, String)],
+) -> (CmdResult<()>, Vec<Step>) {
+    let paths: Vec<PathBuf> = targets.iter().map(|(p, _)| p.clone()).collect();
+    trash_steps(journal, &paths, |_| ops::trash_verified(targets))
 }
 
-/// [`trash_with_steps`] for targets already passed by `bin_guard::screen`, which the caller
-/// keeps until this returns.
+/// Moves targets already passed by `bin_guard::screen` (kept alive by the caller) to the
+/// Recycle Bin and returns the recorded `Step::Trash` entries.
 fn trash_screened_with_steps(journal: &Journal, targets: &[PathBuf]) -> (CmdResult<()>, Vec<Step>) {
     trash_steps(journal, targets, ops::trash_screened)
 }
@@ -862,8 +866,11 @@ pub fn copy_paths(
 ) -> u64 {
     let sources = paths(sources);
     let dest = PathBuf::from(dest);
-    let replace: Vec<(PathBuf, Option<String>)> =
-        paths(replace).into_iter().zip(replace_ids).collect();
+    let replace: Vec<(PathBuf, Option<String>)> = paths(replace)
+        .into_iter()
+        .enumerate()
+        .map(|(i, path)| (path, replace_ids.get(i).cloned().flatten()))
+        .collect();
     let label = describe("Copy", &sources);
     let lane = ops::volume_key(&dest);
     let title = label.clone();
@@ -875,7 +882,7 @@ pub fn copy_paths(
             ops::conflicts::to_replace(&sources, &replace, &dest).map_err(|e| e.to_string())?;
         let pending = begin(&journal, &label)?;
         // What is replaced goes to the Recycle Bin first, so its name is free.
-        let (trashed, mut steps) = trash_with_steps(&journal, &doomed);
+        let (trashed, mut steps) = trash_verified_with_steps(&journal, &doomed);
         let trashed = trashed.and_then(|()| every_one_in_the_bin(&steps));
         let mut done = ops::Copied::default();
         let result = trashed.and_then(|()| {
@@ -933,8 +940,11 @@ pub fn move_paths(
 ) -> u64 {
     let sources = paths(sources);
     let dest = PathBuf::from(dest);
-    let replace: Vec<(PathBuf, Option<String>)> =
-        paths(replace).into_iter().zip(replace_ids).collect();
+    let replace: Vec<(PathBuf, Option<String>)> = paths(replace)
+        .into_iter()
+        .enumerate()
+        .map(|(i, path)| (path, replace_ids.get(i).cloned().flatten()))
+        .collect();
     let label = describe("Move", &sources);
     let lane = ops::volume_key(&dest);
     let title = label.clone();
@@ -956,7 +966,7 @@ pub fn move_paths(
             ops::conflicts::to_replace(&sources, &replace, &dest).map_err(|e| e.to_string())?;
         let pending = begin(&journal, &label)?;
         // What is replaced goes to the Recycle Bin first, so its name is free.
-        let (trashed, mut steps) = trash_with_steps(&journal, &doomed);
+        let (trashed, mut steps) = trash_verified_with_steps(&journal, &doomed);
         let trashed = trashed.and_then(|()| every_one_in_the_bin(&steps));
         let mut done = ops::Moved::default();
         let result = trashed.and_then(|()| {
