@@ -1,0 +1,23 @@
+{
+  "id": "diff-config-viewer",
+  "name": "Diff and config viewer",
+  "version": "1.0.0",
+  "description": "Quick Look for diffs and patches (colour, file list, unified or side by side) and for YAML, TOML and XML (a tree to fold and search, and a raw view).",
+  "api": 1,
+  "entry": "index.html",
+  "permissions": ["read"],
+  "previews": [
+    {
+      "id": "diff-config",
+      "title": "Diff and config viewer",
+      "extensions": ["diff", "patch", "yaml", "yml", "toml", "xml"]
+    }
+  ],
+  "thumbnails": [
+    {
+      "extensions": ["diff", "patch", "yaml", "yml", "toml", "xml"],
+      "image": "thumb.svg",
+      "color": "#7c5cd6"
+    }
+  ]
+}

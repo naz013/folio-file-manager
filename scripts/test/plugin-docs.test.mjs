@@ -10,6 +10,8 @@ const ids = readdirSync(plugins, { withFileTypes: true })
   .map((e) => e.name)
   .sort();
 const manifest = (id) => JSON.parse(readFileSync(new URL(`${id}/plugin.json`, plugins), "utf8"));
+// Plugins whose art is not in Penpot yet. Remove an id once its art is in the library.
+const artNotInPenpot = new Set(["diff-config-viewer"]);
 const page = (id) => readFileSync(new URL(`${id}.md`, pages), "utf8");
 
 test("every bundled plugin has a page, and every page has a plugin", () => {
@@ -50,6 +52,7 @@ test("each page says what it takes, asks for, shows and limits, and shows its ar
       assert.ok(text.includes(t.color), `${id}: names the colour`);
     }
     assert.match(text, /!\[[^\]]*\]\(\.\.\/\.\.\/src-tauri\/resources\/plugins\//, id);
+    if (artNotInPenpot.has(id)) continue;
     assert.match(
       text,
       /Penpot, in Design System > Components > Thumbnails, in the row "Plugin thumbnails · bundled"/,

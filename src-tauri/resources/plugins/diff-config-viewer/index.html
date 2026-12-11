@@ -1,0 +1,1111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Diff and config viewer</title>
+    <style>
+      :root {
+        --line: color-mix(in srgb, CanvasText 14%, transparent);
+        --dim: color-mix(in srgb, CanvasText 50%, transparent);
+        --hit: color-mix(in srgb, gold 45%, transparent);
+        --cur: color-mix(in srgb, orange 75%, transparent);
+        --sel: color-mix(in srgb, CanvasText 10%, transparent);
+        --key: light-dark(#0b5cad, #7cb7ff);
+        --str: light-dark(#0a7d33, #8fd19e);
+        --num: light-dark(#b45309, #f0b27a);
+        --lit: light-dark(#7c3aed, #c4a1ff);
+        --bad: light-dark(#b00020, #ff8a80);
+        --add: light-dark(#1a7f37, #56d364);
+        --del: light-dark(#cf222e, #ff7b72);
+        --add-bg: color-mix(in srgb, var(--add) 16%, transparent);
+        --del-bg: color-mix(in srgb, var(--del) 16%, transparent);
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        background: Canvas;
+        color: CanvasText;
+        font:
+          13px system-ui,
+          sans-serif;
+      }
+      .bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--line);
+      }
+      .bar input[type="search"] {
+        flex: 1;
+        min-width: 80px;
+        max-width: 260px;
+        padding: 4px 8px;
+        font: inherit;
+        color: inherit;
+        background: transparent;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+      }
+      button {
+        padding: 3px 8px;
+        font: inherit;
+        color: inherit;
+        background: transparent;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      button[aria-pressed="true"] {
+        background: var(--hit);
+      }
+      .seg {
+        display: inline-flex;
+      }
+      .seg button {
+        border-radius: 0;
+        margin-left: -1px;
+      }
+      .seg button:first-child {
+        border-radius: 6px 0 0 6px;
+        margin-left: 0;
+      }
+      .seg button:last-child {
+        border-radius: 0 6px 6px 0;
+      }
+      .count {
+        color: var(--dim);
+        white-space: nowrap;
+      }
+      .spacer {
+        flex: 1;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      select {
+        padding: 3px 6px;
+        max-width: 280px;
+        font: inherit;
+        color: inherit;
+        background: Canvas;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+      }
+      .callout {
+        margin: 0;
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--line);
+        background: color-mix(in srgb, var(--bad) 12%, transparent);
+      }
+      .callout.note {
+        background: var(--sel);
+      }
+      .callout b {
+        color: var(--bad);
+      }
+      #view {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        font:
+          12.5px/1.55 ui-monospace,
+          "Cascadia Mono",
+          Consolas,
+          monospace;
+        tab-size: 4;
+      }
+      #view:focus-visible {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
+      }
+      .space {
+        position: relative;
+      }
+      .row {
+        position: absolute;
+        left: 0;
+        display: flex;
+        align-items: baseline;
+        box-sizing: border-box;
+        height: 21px;
+        width: max-content;
+        min-width: 100%;
+        padding-right: 12px;
+        white-space: pre;
+      }
+      .row.split {
+        width: 100%;
+        padding-right: 0;
+      }
+      .row:hover {
+        background: var(--sel);
+      }
+      .row.sel {
+        background: var(--sel);
+        outline: 1px solid var(--line);
+      }
+      .row.cur {
+        background: color-mix(in srgb, orange 25%, transparent);
+      }
+      .row.err {
+        background: color-mix(in srgb, var(--bad) 18%, transparent);
+      }
+      .tg,
+      .sp {
+        flex: none;
+        width: 18px;
+        padding: 0;
+        text-align: center;
+        border: 0;
+        color: var(--dim);
+      }
+      .tg:hover {
+        color: CanvasText;
+      }
+      .key {
+        flex: none;
+        color: var(--key);
+      }
+      .key.at {
+        color: var(--lit);
+      }
+      .colon {
+        flex: none;
+        margin-right: 6px;
+      }
+      .v {
+        flex: none;
+      }
+      .str {
+        color: var(--str);
+      }
+      .num {
+        color: var(--num);
+      }
+      .lit {
+        color: var(--lit);
+      }
+      .null {
+        color: var(--dim);
+        font-style: italic;
+      }
+      .meta {
+        margin-left: 8px;
+        color: var(--dim);
+      }
+      mark {
+        color: inherit;
+        background: var(--hit);
+        border-radius: 2px;
+      }
+      mark.cur {
+        background: var(--cur);
+      }
+      .n {
+        flex: none;
+        box-sizing: content-box;
+        width: calc(var(--digits, 4) * 1ch);
+        padding: 0 8px 0 10px;
+        text-align: right;
+        color: var(--dim);
+        user-select: none;
+      }
+      .t {
+        flex: 1;
+        white-space: pre;
+      }
+      .sign {
+        flex: none;
+        width: 2ch;
+        user-select: none;
+        color: var(--dim);
+      }
+      .row.add {
+        background: var(--add-bg);
+      }
+      .row.add .sign {
+        color: var(--add);
+      }
+      .row.del {
+        background: var(--del-bg);
+      }
+      .row.del .sign {
+        color: var(--del);
+      }
+      .row.file {
+        margin-top: 0;
+        padding-left: 10px;
+        font-weight: 600;
+        background: var(--sel);
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+      }
+      .row.file .st {
+        margin-left: 10px;
+        font-weight: 400;
+        color: var(--dim);
+      }
+      .row.file .pa {
+        margin-left: 10px;
+        font-weight: 400;
+        color: var(--add);
+      }
+      .row.file .pd {
+        margin-left: 6px;
+        font-weight: 400;
+        color: var(--del);
+      }
+      .row.hunk {
+        padding-left: 10px;
+        color: var(--key);
+        background: color-mix(in srgb, var(--key) 10%, transparent);
+      }
+      .row.metaline {
+        padding-left: 10px;
+        color: var(--dim);
+      }
+      .half {
+        display: flex;
+        flex: 1 1 50%;
+        min-width: 0;
+        overflow: hidden;
+        height: 100%;
+        align-items: baseline;
+      }
+      .half + .half {
+        border-left: 1px solid var(--line);
+      }
+      .half.add {
+        background: var(--add-bg);
+      }
+      .half.del {
+        background: var(--del-bg);
+      }
+      .half.empty {
+        background: color-mix(in srgb, CanvasText 5%, transparent);
+      }
+      .half .t {
+        overflow: hidden;
+      }
+      .msg {
+        padding: 24px;
+        color: var(--dim);
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="bar">
+      <div class="seg" role="group" aria-label="View" id="modes"></div>
+      <select id="files" title="Jump to a file" aria-label="Jump to a file" hidden></select>
+      <input id="q" type="search" placeholder="Search (Ctrl+F)" aria-label="Search" />
+      <button id="prev" title="Previous match (Shift+Enter)" aria-label="Previous match">↑</button>
+      <button id="next" title="Next match (Enter)" aria-label="Next match">↓</button>
+      <span id="count" class="count" role="status"></span>
+      <span class="spacer"></span>
+      <select id="enc"></select>
+      <button id="expand" title="Open every level" hidden>Expand all</button>
+      <button id="collapse" title="Fold everything" hidden>Collapse all</button>
+      <button id="cpath" title="Copy the path of the selected row" disabled hidden>
+        Copy path
+      </button>
+      <button id="cvalue" title="Copy the value of the selected row" disabled hidden>
+        Copy value
+      </button>
+    </div>
+    <div id="top"></div>
+    <div id="view" tabindex="0"><p class="msg">Waiting…</p></div>
+    <script src="diff.js"></script>
+    <script src="config.js"></script>
+    <script src="encoding.js"></script>
+    <script>
+      // A file's text is untrusted: it is only ever put on the page with textContent.
+      const ROW_H = 21;
+      const OVERSCAN = 10;
+      const MAX_HITS = 2000;
+      const PAGE = 4 * 1024 * 1024;
+      /** The most of a file that is read; the text is held, and the lines of the views are drawn. */
+      const MAX_FILE = 32 * 1024 * 1024;
+      /** The most text that is turned into a tree: reading it holds the page for a moment. */
+      const MAX_PARSE = 8 * 1024 * 1024;
+      /** Characters of a line that are drawn: a minified file is one enormous line. */
+      const MAX_WIDTH = 10000;
+      /** Rows of the tree that are made at once. */
+      const MAX_ROWS = 300000;
+      /** Rows of the text and diff views: a taller scroll area is more than a browser allows. */
+      const MAX_LINES = 700000;
+      let capNotes = [];
+      const $ = (id) => document.getElementById(id);
+      const view = $("view");
+      const query = $("q");
+
+      const el = (tag, cls, txt) => {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (txt !== undefined) e.textContent = txt;
+        return e;
+      };
+
+      let kind = "text"; // diff, yaml, toml, xml
+      let mode = "raw";
+      let text = "";
+      let truncated = false;
+      let fileSize = 0;
+      let lines = [];
+      let parsedDiff = null;
+      let diffRows = { unified: null, split: null };
+      let tree = null;
+      let treeError = null;
+      let open = new Set();
+      let list = [];
+      let selected = null;
+      let hits = [];
+      let current = -1;
+      let needle = "";
+      let capped = false;
+      /** What the view is drawing: a count and a function that makes row `i`. */
+      let source = { count: 0, draw: () => null, text: () => "" };
+
+      // The page talks to Folio with messages; see docs/PLUGINS.md.
+      let nextId = 1;
+      const pending = new Map();
+      function call(method, params) {
+        return new Promise((resolve, reject) => {
+          const id = nextId++;
+          pending.set(id, { resolve, reject });
+          parent.postMessage({ folio: 1, id, method, params }, "*");
+        });
+      }
+      window.addEventListener("message", (e) => {
+        const m = e.data;
+        if (!m || m.folio !== 1) return;
+        if (m.id !== undefined) {
+          const waiting = pending.get(m.id);
+          pending.delete(m.id);
+          if (m.error !== undefined) waiting?.reject(new Error(m.error));
+          else waiting?.resolve(m.result);
+        } else if (m.event === "preview" && m.preview === "diff-config") {
+          openFile(m.path);
+        }
+      });
+
+      const fmt = (n) => n.toLocaleString("en-US");
+      const cut = (s) => (s.length > MAX_WIDTH ? `${s.slice(0, MAX_WIDTH)}…` : s);
+
+      function message(txt) {
+        $("top").replaceChildren();
+        view.replaceChildren(el("p", "msg", txt));
+        view.removeAttribute("role");
+      }
+      function callout(node) {
+        $("top").replaceChildren(...(node ? [node] : []));
+      }
+
+      let chosen = "";
+      let opened = "";
+      const encSelect = $("enc");
+      Enc.fill(encSelect);
+      encSelect.addEventListener("change", () => {
+        chosen = encSelect.value;
+        if (opened) openFile(opened, true);
+      });
+
+      const extOf = (path) => (/\.([^.\\/]+)$/.exec(path) || [])[1]?.toLowerCase() || "";
+      const kindOf = (ext) =>
+        ext === "diff" || ext === "patch"
+          ? "diff"
+          : ext === "yml"
+            ? "yaml"
+            : ["yaml", "toml", "xml"].includes(ext)
+              ? ext
+              : "text";
+
+      /** Counts opens: a read that returns after a newer open began is dropped. */
+      let generation = 0;
+      async function openFile(path, same = false) {
+        opened = path;
+        if (!same) {
+          chosen = "";
+          Enc.reset(encSelect);
+        }
+        const mine = ++generation;
+        let enc = chosen;
+        hits = [];
+        current = -1;
+        selected = null;
+        tree = null;
+        try {
+          let t = "";
+          let at = 0;
+          let first = true;
+          message("Reading…");
+          for (;;) {
+            const r = await readPiece(path, at, Math.min(PAGE, MAX_FILE - at), enc, mine);
+            if (!r) return;
+            if (first) {
+              Enc.show(encSelect, r, enc);
+              // The rest is read in the encoding the start was found to be in.
+              enc = enc || r.encoding;
+              first = false;
+            }
+            fileSize = r.size;
+            t += r.text;
+            const atEnd = r.end >= r.size || r.end <= at;
+            at = atEnd ? r.size : r.end;
+            if (atEnd || at >= MAX_FILE) break;
+            message(
+              `Reading… ${(at / 1048576).toFixed(1)} of ${(fileSize / 1048576).toFixed(1)} MB`,
+            );
+          }
+          if (mine !== generation) return;
+          if (t.length > 1048576) {
+            message("Reading the structure…");
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            if (mine !== generation) return;
+          }
+          load(path, t, at < fileSize);
+        } catch (e) {
+          if (mine === generation) message(e.message);
+        }
+      }
+
+      /** One piece of the file; when the host says to slow down, wait a moment and ask again. */
+      async function readPiece(path, offset, length, enc, mine) {
+        for (;;) {
+          try {
+            const r = await call("readRange", { path, offset, length, encoding: enc || undefined });
+            return mine === generation ? r : null;
+          } catch (e) {
+            if (!/Too many/.test(e.message) || mine !== generation) throw e;
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            if (mine !== generation) return null;
+          }
+        }
+      }
+
+      // ---- Loading
+
+      function load(path, t, cutOff) {
+        text = t;
+        truncated = cutOff;
+        kind = kindOf(extOf(path));
+        capNotes = [];
+        lines = text.split(/\r?\n/);
+        if (lines.length && lines[lines.length - 1] === "") lines.pop();
+        if (lines.length > MAX_LINES) {
+          lines.length = MAX_LINES;
+          capNotes.push(`Only the first ${fmt(MAX_LINES)} lines are shown in the text view.`);
+        }
+        parsedDiff = null;
+        diffRows = { unified: null, split: null };
+        treeError = null;
+        open = new Set();
+        selected = null;
+        let notes = [];
+        let start = "raw";
+        if (kind === "diff") {
+          parsedDiff = Diff.parse(text);
+          if (parsedDiff.unified) start = "unified";
+          else notes.push("This is not a unified diff, so it is shown as text.");
+          fillFiles();
+        } else if (kind !== "text") {
+          if (text.length > MAX_PARSE) {
+            notes.push(
+              `The file is above ${MAX_PARSE / 1048576} MB, so there is no tree: it is shown as text.`,
+            );
+          } else {
+            const r = Config.parse(kind, text);
+            if (r.root) {
+              tree = r.root;
+              open = new Set([tree.id]);
+              for (const ch of tree.c) if (Config.isFold(ch)) open.add(ch.id);
+              start = "tree";
+            } else treeError = r.error;
+          }
+        }
+        if (truncated) {
+          notes.push(
+            `Only the first ${fmt(Math.round(MAX_FILE / 1048576))} MB of the ${(fileSize / 1048576).toFixed(1)} MB file is shown.`,
+          );
+        }
+        $("files").hidden = kind !== "diff" || !parsedDiff.unified || !parsedDiff.files.length;
+        buildModes();
+        setMode(start, true);
+        showNotes(notes);
+      }
+
+      function showNotes(notes) {
+        const box = el("div");
+        if (treeError) {
+          const c = el("p", "callout");
+          c.append(el("b", "", "Not valid " + kind.toUpperCase() + ". "));
+          c.append(
+            document.createTextNode(
+              `${treeError.m} (line ${fmt(treeError.line + 1)}${
+                treeError.col !== undefined ? `, column ${fmt(treeError.col + 1)}` : ""
+              }). The file is shown as text.`,
+            ),
+          );
+          box.append(c);
+        }
+        for (const n of [...notes, ...capNotes]) box.append(el("p", "callout note", n));
+        callout(box.children.length ? box : null);
+      }
+
+      function buildModes() {
+        const modes =
+          kind === "diff" && parsedDiff.unified
+            ? [
+                ["unified", "Unified"],
+                ["split", "Side by side"],
+                ["raw", "Raw"],
+              ]
+            : tree
+              ? [
+                  ["tree", "Tree"],
+                  ["raw", "Raw"],
+                ]
+              : [["raw", "Raw"]];
+        const seg = $("modes");
+        seg.replaceChildren();
+        for (const [id, title] of modes) {
+          const b = el("button", "", title);
+          b.id = `m-${id}`;
+          b.setAttribute("aria-pressed", "false");
+          b.onclick = () => setMode(id);
+          seg.append(b);
+        }
+        seg.hidden = modes.length < 2;
+      }
+
+      function setMode(m, fresh = false) {
+        mode = m;
+        for (const b of $("modes").children) {
+          b.setAttribute("aria-pressed", String(b.id === `m-${m}`));
+        }
+        const t = m === "tree";
+        for (const id of ["expand", "collapse", "cpath", "cvalue"]) $(id).hidden = !t;
+        $("cpath").disabled = $("cvalue").disabled = !selected;
+        if (t) buildTree();
+        else if (m === "raw") buildRaw();
+        else buildDiff(m);
+        view.scrollTop = 0;
+        view.setAttribute("tabindex", "0");
+        runSearch(true);
+        draw(true);
+        if (m === "raw" && treeError && lines.length) {
+          scrollToRow(Math.min(treeError.line, lines.length - 1), true);
+          draw(false);
+        }
+      }
+
+      // ---- Sources of rows
+
+      const digits = (n) => String(Math.max(n, 1)).length;
+
+      function buildRaw() {
+        const w = digits(lines.length);
+        view.className = "";
+        view.removeAttribute("role");
+        source = {
+          count: lines.length,
+          text: (i) => lines[i],
+          draw(i) {
+            const r = el("div", "row");
+            if (treeError && i === treeError.line) r.classList.add("err");
+            r.style.setProperty("--digits", w);
+            r.append(el("span", "n", String(i + 1)));
+            r.append(textSpan(i, lines[i]));
+            return r;
+          },
+        };
+      }
+
+      /** A span with the line's text, the matches of the search marked. */
+      function textSpan(i, s, cls = "t") {
+        const sp = el("span", cls);
+        marked(sp, cut(s), i);
+        return sp;
+      }
+      function marked(parent, s, i) {
+        if (!needle) return void (parent.textContent = s);
+        const hay = s.toLowerCase();
+        let at = 0;
+        let k;
+        const isCur = hits[current] === i;
+        let first = true;
+        while ((k = hay.indexOf(needle, at)) !== -1) {
+          if (k > at) parent.append(document.createTextNode(s.slice(at, k)));
+          const m = el("mark", isCur && first ? "cur" : "", s.slice(k, k + needle.length));
+          first = false;
+          parent.append(m);
+          at = k + needle.length;
+        }
+        if (at < s.length || !parent.firstChild)
+          parent.append(document.createTextNode(s.slice(at)));
+      }
+
+      function buildDiff(m) {
+        diffRows[m] ||= Diff.rows(parsedDiff, m);
+        let { rows } = diffRows[m];
+        if (rows.length > MAX_LINES) {
+          rows = rows.slice(0, MAX_LINES);
+          capNotes.push(`Only the first ${fmt(MAX_LINES)} rows of the diff are shown.`);
+        }
+        let top = 0;
+        let maxLine = 1;
+        for (const f of parsedDiff.files) {
+          for (const h of f.hunks) {
+            for (const l of h.lines) maxLine = Math.max(maxLine, l.o, l.n);
+          }
+        }
+        top = digits(maxLine);
+        view.className = "";
+        view.removeAttribute("role");
+        const sideText = (s) => (s ? s.text : "");
+        source = {
+          count: rows.length,
+          text(i) {
+            const r = rows[i];
+            if (r.r === "pair") return `${sideText(r.l)}\n${sideText(r.rt)}`;
+            if (r.r === "file") return parsedDiff.files[r.fi].name;
+            return r.text;
+          },
+          draw(i) {
+            const r = rows[i];
+            if (r.r === "file") {
+              const f = parsedDiff.files[r.fi];
+              const row = el("div", "row file");
+              row.append(el("span", "", f.name));
+              if (f.status !== "modified") row.append(el("span", "st", f.status));
+              row.append(el("span", "pa", `+${fmt(f.add)}`), el("span", "pd", `−${fmt(f.del)}`));
+              return row;
+            }
+            if (r.r === "hunk") return textRow("row hunk", i, r.text);
+            if (r.r === "meta") return textRow("row metaline", i, r.text);
+            const row = el("div", "row");
+            row.style.setProperty("--digits", top);
+            if (r.r === "line") {
+              row.classList.add(r.t === "add" ? "add" : r.t === "del" ? "del" : "ctx");
+              row.append(el("span", "n", r.t === "add" ? "" : String(r.o)));
+              row.append(el("span", "n", r.t === "del" ? "" : String(r.n)));
+              row.append(el("span", "sign", r.t === "add" ? "+" : r.t === "del" ? "−" : " "));
+              row.append(textSpan(i, r.text));
+              return row;
+            }
+            row.classList.add("split");
+            for (const [side, kindOfSide] of [
+              [r.l, "del"],
+              [r.rt, "add"],
+            ]) {
+              const h = el("div", "half");
+              if (!side) h.classList.add("empty");
+              else if (r.l !== r.rt) h.classList.add(kindOfSide);
+              if (side) {
+                h.append(el("span", "n", String(kindOfSide === "del" ? side.o : side.n)));
+                h.append(textSpan(i, side.text));
+              }
+              row.append(h);
+            }
+            return row;
+          },
+        };
+      }
+      function textRow(cls, i, s) {
+        const row = el("div", cls);
+        row.append(textSpan(i, s, ""));
+        return row;
+      }
+
+      // ---- The tree
+
+      function buildTree() {
+        list = Config.flatten(tree, open, MAX_ROWS);
+        view.className = "tree";
+        view.setAttribute("role", "tree");
+        view.setAttribute("aria-label", `${kind.toUpperCase()} structure`);
+        source = {
+          count: list.length,
+          text: (i) => {
+            const n = list[i].n;
+            return `${Config.label(n)} ${n.v ?? ""}`;
+          },
+          draw: drawNode,
+        };
+      }
+
+      function drawNode(i) {
+        const { n, depth } = list[i];
+        const row = el("div", "row");
+        row.setAttribute("role", "treeitem");
+        row.setAttribute("aria-level", String(depth + 1));
+        if (selected === n) row.classList.add("sel");
+        if (hits[current] === n) row.classList.add("cur");
+        row.style.paddingLeft = `${depth * 16 + 6}px`;
+        if (Config.isFold(n)) {
+          const isOpen = open.has(n.id);
+          row.setAttribute("aria-expanded", String(isOpen));
+          const tg = el("button", "tg", isOpen ? "▾" : "▸");
+          tg.tabIndex = -1;
+          tg.setAttribute("aria-label", isOpen ? "Fold" : "Unfold");
+          tg.onclick = (e) => {
+            e.stopPropagation();
+            view.focus();
+            toggle(n);
+          };
+          row.append(tg);
+        } else row.append(el("span", "sp"));
+        const label = Config.label(n);
+        if (label || n.v === undefined) {
+          const k = el("span", n.k && n.k[0] === "@" ? "key at" : "key");
+          marked(k, label || (n.t === "seq" ? "list" : n.t === "map" ? "map" : ""), n);
+          row.append(k);
+        }
+        if (n.v !== undefined && !Config.isFold(n)) {
+          if (label) row.append(el("span", "colon", ":"));
+          const v = el("span", `v ${n.vt}`);
+          marked(v, cut(n.v === "" ? "null" : n.v.replace(/\n/g, "⏎")), n);
+          row.append(v);
+        }
+        if (n.note) row.append(el("span", "meta", n.note));
+        if (Config.isFold(n)) {
+          const c = n.c.length;
+          const noun = n.t === "seq" ? (c === 1 ? "item" : "items") : c === 1 ? "entry" : "entries";
+          row.append(
+            el(
+              "span",
+              "meta",
+              `${fmt(c)} ${n.t === "el" ? (c === 1 ? "child" : "children") : noun}`,
+            ),
+          );
+        }
+        row.onclick = () => select(n);
+        return row;
+      }
+
+      function toggle(n) {
+        if (open.has(n.id)) open.delete(n.id);
+        else open.add(n.id);
+        keepSelectedVisible();
+        buildTree();
+        draw(true);
+      }
+      /** A selected node inside a node that was just folded is no longer shown: the folded one takes its place. */
+      function keepSelectedVisible() {
+        if (!selected) return;
+        for (let x = selected.p; x; x = x.p) {
+          if (!open.has(x.id)) selected = x;
+        }
+        $("cpath").disabled = $("cvalue").disabled = !selected;
+      }
+      function select(n) {
+        selected = n;
+        $("cpath").disabled = $("cvalue").disabled = false;
+        draw(true);
+      }
+      function rowOf(n) {
+        return list.findIndex((r) => r.n === n);
+      }
+      function reveal(n) {
+        for (let x = n.p; x; x = x.p) open.add(x.id);
+        buildTree();
+      }
+
+      $("expand").onclick = () => {
+        open = new Set(Config.openable(tree, 8, 3000));
+        buildTree();
+        view.scrollTop = 0;
+        draw(true);
+      };
+      $("collapse").onclick = () => {
+        open = new Set([tree.id]);
+        selected = null;
+        $("cpath").disabled = $("cvalue").disabled = true;
+        buildTree();
+        view.scrollTop = 0;
+        draw(true);
+      };
+
+      view.addEventListener("keydown", (e) => {
+        if (mode !== "tree" || !list.length || e.target !== view) return;
+        const at = selected ? rowOf(selected) : -1;
+        const page = Math.max(1, Math.floor(view.clientHeight / ROW_H) - 1);
+        let to = -1;
+        const n = at >= 0 ? list[at].n : null;
+        switch (e.key) {
+          case "ArrowDown":
+            to = Math.min(list.length - 1, at + 1);
+            break;
+          case "ArrowUp":
+            to = Math.max(0, at - 1);
+            break;
+          case "PageDown":
+            to = Math.min(list.length - 1, at + page);
+            break;
+          case "PageUp":
+            to = Math.max(0, at - page);
+            break;
+          case "Home":
+            to = 0;
+            break;
+          case "End":
+            to = list.length - 1;
+            break;
+          case "ArrowRight":
+            if (n && Config.isFold(n) && !open.has(n.id)) return (e.preventDefault(), toggle(n));
+            to = Math.min(list.length - 1, at + 1);
+            break;
+          case "ArrowLeft":
+            if (n && Config.isFold(n) && open.has(n.id)) return (e.preventDefault(), toggle(n));
+            if (n && n.p) to = rowOf(n.p);
+            break;
+          case "Enter":
+          case " ":
+            if (n && Config.isFold(n)) return (e.preventDefault(), toggle(n));
+            return;
+          default:
+            return;
+        }
+        e.preventDefault();
+        if (to >= 0) {
+          selected = list[to].n;
+          $("cpath").disabled = $("cvalue").disabled = false;
+          scrollToRow(to, false);
+          draw(true);
+        }
+      });
+
+      // ---- Drawing the rows in view
+
+      let drawn = new Map();
+      let space = null;
+      let raf = 0;
+      function draw(force) {
+        if (force) {
+          space = el("div", "space");
+          drawn = new Map();
+          view.replaceChildren(space);
+        }
+        if (!space) return;
+        space.style.height = `${source.count * ROW_H}px`;
+        if (source.count === 0) {
+          space.replaceChildren(el("p", "msg", "Nothing to show."));
+          return;
+        }
+        const top = view.scrollTop;
+        const from = Math.max(0, Math.floor(top / ROW_H) - OVERSCAN);
+        const to = Math.min(source.count, Math.ceil((top + view.clientHeight) / ROW_H) + OVERSCAN);
+        for (const [i, row] of drawn) {
+          if (i < from || i >= to || force) {
+            row.remove();
+            drawn.delete(i);
+          }
+        }
+        for (let i = from; i < to; i++) {
+          if (drawn.has(i)) continue;
+          const row = source.draw(i);
+          row.style.top = `${i * ROW_H}px`;
+          space.append(row);
+          drawn.set(i, row);
+        }
+        followFile(Math.floor(top / ROW_H));
+      }
+      view.addEventListener("scroll", () => {
+        cancelAnimationFrame(raf);
+        raf = requestAnimationFrame(() => draw(false));
+      });
+      window.addEventListener("resize", () => draw(false));
+
+      function scrollToRow(i, center) {
+        if (i < 0) return;
+        if (space) space.style.height = `${source.count * ROW_H}px`;
+        const h = view.clientHeight;
+        const y = i * ROW_H;
+        if (center) view.scrollTop = Math.max(0, y - h / 2 + ROW_H);
+        else if (y < view.scrollTop) view.scrollTop = y;
+        else if (y + ROW_H > view.scrollTop + h) view.scrollTop = y + ROW_H - h;
+      }
+
+      // ---- Files of a diff
+
+      const files = $("files");
+      function fillFiles() {
+        files.replaceChildren();
+        parsedDiff.files.forEach((f, i) => {
+          const o = el("option", "", `${f.name}  (+${fmt(f.add)} −${fmt(f.del)})`);
+          o.value = String(i);
+          files.append(o);
+        });
+      }
+      files.addEventListener("change", () => {
+        const rows = diffRows[mode];
+        if (!rows) return;
+        view.scrollTop = rows.starts[Number(files.value)] * ROW_H;
+        draw(false);
+      });
+      /** The file list shows the file at the top of the view. */
+      function followFile(topRow) {
+        if (files.hidden || !diffRows[mode]) return;
+        const starts = diffRows[mode].starts;
+        let lo = 0;
+        let hi = starts.length - 1;
+        const y = topRow;
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1;
+          if (starts[mid] <= y) lo = mid;
+          else hi = mid - 1;
+        }
+        if (files.value !== String(lo)) files.value = String(lo);
+      }
+
+      // ---- Search
+
+      let timer = 0;
+      let shown = "";
+      function runSearch(keep) {
+        const q = query.value;
+        needle = q.toLowerCase();
+        shown = q;
+        hits = [];
+        capped = false;
+        current = -1;
+        if (needle) {
+          if (mode === "tree") {
+            const r = Config.search(tree, needle, MAX_HITS);
+            hits = r.hits;
+            capped = r.capped;
+          } else {
+            for (let i = 0; i < source.count; i++) {
+              if (source.text(i).toLowerCase().includes(needle)) {
+                if (hits.length >= MAX_HITS) {
+                  capped = true;
+                  break;
+                }
+                hits.push(i);
+              }
+            }
+          }
+          if (hits.length) current = 0;
+        }
+        updateCount();
+        if (!keep && hits.length) go(0);
+        else if (!keep) draw(true);
+      }
+      function updateCount() {
+        $("count").textContent = !needle
+          ? ""
+          : hits.length
+            ? `${current + 1} of ${fmt(hits.length)}${capped ? "+" : ""}`
+            : "No matches";
+        $("prev").disabled = $("next").disabled = hits.length < 2;
+      }
+      function go(i) {
+        if (!hits.length) return;
+        current = (i + hits.length) % hits.length;
+        if (mode === "tree") {
+          const n = hits[current];
+          reveal(n);
+          selected = n;
+          $("cpath").disabled = $("cvalue").disabled = false;
+          scrollToRow(rowOf(n), true);
+        } else scrollToRow(hits[current], true);
+        updateCount();
+        draw(true);
+      }
+      query.addEventListener("input", () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => runSearch(false), 200);
+      });
+      query.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          clearTimeout(timer);
+          if (hits.length && query.value === shown) go(current + (e.shiftKey ? -1 : 1));
+          else runSearch(false);
+        } else if (e.key === "Escape" && query.value) {
+          e.preventDefault();
+          e.stopPropagation();
+          query.value = "";
+          runSearch(false);
+        }
+      });
+      $("next").onclick = () => go(current + 1);
+      $("prev").onclick = () => go(current - 1);
+
+      // ---- Copy
+
+      /** The value of a node as plain text: a value as written, a container as JSON. */
+      function valueText(n) {
+        const plain = (x) =>
+          x.t === "seq"
+            ? x.c.map(plain)
+            : x.c.length
+              ? Object.fromEntries(x.c.map((c) => [c.k, plain(c)]))
+              : x.v !== undefined
+                ? x.v
+                : {};
+        if (Config.isFold(n)) return JSON.stringify(plain(n), null, 2);
+        const v = n.v ?? "";
+        if (n.vt === "str" && v.length > 1 && v[0] === '"' && v.endsWith('"')) {
+          try {
+            return JSON.parse(v);
+          } catch {
+            return v.slice(1, -1);
+          }
+        }
+        return n.vt === "str" && v.length > 1 && v[0] === "'" && v.endsWith("'")
+          ? v.slice(1, -1).replace(/''/g, "'")
+          : v;
+      }
+      let flash = 0;
+      async function copy(str, what) {
+        let ok = false;
+        try {
+          await navigator.clipboard.writeText(str);
+          ok = true;
+        } catch {
+          // A sandboxed page may not be given the clipboard; the old way works on a click.
+          const box = el("textarea");
+          box.value = str;
+          box.style.position = "fixed";
+          box.style.opacity = "0";
+          document.body.append(box);
+          box.select();
+          try {
+            ok = document.execCommand("copy");
+          } catch {
+            ok = false;
+          }
+          box.remove();
+        }
+        $("count").textContent = ok ? `Copied the ${what}` : "Copying is not allowed here";
+        clearTimeout(flash);
+        flash = setTimeout(updateCount, 1500);
+      }
+      $("cpath").onclick = () => selected && copy(Config.pathOf(selected), "path");
+      $("cvalue").onclick = () => selected && copy(valueText(selected), "value");
+
+      document.addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+          e.preventDefault();
+          query.focus();
+          query.select();
+        }
+      });
+
+      parent.postMessage({ folio: 1, event: "ready" }, "*");
+    </script>
+  </body>
+</html>

@@ -4,7 +4,7 @@ Quick Look for text and code files, with line numbers, wrapping and search. A pl
 
 ## File types
 
-- **Quick Look** draws `.txt`, `.log`, `.ini`, `.cfg`, `.conf`, `.yaml`, `.yml`, `.toml`, `.xml`, `.sh`, `.bat`, `.ps1`, `.py`, `.js`, `.ts`, `.rs`, `.go`, `.css`, `.sql`.
+- **Quick Look** draws `.txt`, `.log`, `.ini`, `.cfg`, `.conf`, `.sh`, `.bat`, `.ps1`, `.py`, `.js`, `.ts`, `.rs`, `.go`, `.css`, `.sql`.
 - **Page icons** are drawn for the same kinds of file.
 
 ## What it asks for
