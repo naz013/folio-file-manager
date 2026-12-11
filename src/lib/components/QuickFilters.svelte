@@ -40,7 +40,7 @@
   }
 </script>
 
-<div class="bar" role="toolbar" aria-label="Quick filters" {onkeydown}>
+<div class="bar" role="toolbar" aria-label="Quick filters" tabindex="-1" {onkeydown}>
   <div class="group" role="group" aria-label="Kind">
     {#each KIND_CHIPS as chip (chip.id)}
       <button
