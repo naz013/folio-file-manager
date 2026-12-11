@@ -1,0 +1,15 @@
+{
+  "id": "font-viewer",
+  "name": "Font viewer",
+  "version": "1.0.0",
+  "description": "Quick Look for fonts: editable sample text, a size waterfall, a character overview and the font's names and glyph count.",
+  "api": 1,
+  "entry": "index.html",
+  "permissions": ["read"],
+  "previews": [
+    { "id": "font", "title": "Font viewer", "extensions": ["ttf", "otf", "woff", "woff2"] }
+  ],
+  "thumbnails": [
+    { "extensions": ["ttf", "otf", "woff", "woff2"], "image": "thumb.svg", "color": "#7048e8" }
+  ]
+}

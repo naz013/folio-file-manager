@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <meta http-equiv="x-dns-prefetch-control" content="off" />
+    <title>Font viewer</title>
+    <style>
+      :root {
+        --line: color-mix(in srgb, CanvasText 16%, transparent);
+        --dim: color-mix(in srgb, CanvasText 55%, transparent);
+        --soft: color-mix(in srgb, CanvasText 7%, transparent);
+        --hit: color-mix(in srgb, gold 45%, transparent);
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        background: Canvas;
+        color: CanvasText;
+        font:
+          14px/1.5 system-ui,
+          sans-serif;
+      }
+      .bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--line);
+        font-size: 13px;
+      }
+      button,
+      select,
+      input[type="text"] {
+        padding: 3px 8px;
+        font: inherit;
+        color: inherit;
+        background: transparent;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      button[aria-pressed="true"] {
+        background: var(--hit);
+      }
+      select {
+        background: Canvas;
+      }
+      .seg {
+        display: inline-flex;
+      }
+      .seg button {
+        border-radius: 0;
+        margin-left: -1px;
+      }
+      .seg button:first-child {
+        border-radius: 6px 0 0 6px;
+        margin-left: 0;
+      }
+      .seg button:last-child {
+        border-radius: 0 6px 6px 0;
+      }
+      #text {
+        flex: 1;
+        min-width: 12em;
+      }
+      label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--dim);
+      }
+      #info {
+        padding: 4px 10px;
+        border-bottom: 1px solid var(--line);
+        background: var(--soft);
+        color: var(--dim);
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      .callout {
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--line);
+        background: var(--hit);
+        font-size: 13px;
+      }
+      main {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        padding: 12px 14px;
+        outline-offset: -2px;
+      }
+      .msg {
+        color: var(--dim);
+        margin: 0;
+      }
+      /* The previewed font. The name is ours, never the file's. */
+      .f {
+        font-family: "FolioPreviewFont", serif;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+      }
+      .sample {
+        margin: 0 0 16px;
+        line-height: 1.25;
+      }
+      .line {
+        margin: 0 0 8px;
+        line-height: 1.3;
+      }
+      .row {
+        display: flex;
+        gap: 12px;
+        align-items: baseline;
+        padding: 4px 0;
+        border-bottom: 1px solid var(--soft);
+      }
+      .row .px {
+        flex: none;
+        width: 3.5em;
+        color: var(--dim);
+        font-size: 12px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .row .f {
+        flex: 1;
+        min-width: 0;
+        line-height: 1.25;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+        gap: 4px;
+        margin-top: 10px;
+      }
+      .cell {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 4px 0 2px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+      }
+      .cell .f {
+        font-size: 26px;
+        line-height: 1.2;
+        white-space: pre;
+      }
+      .cell small {
+        color: var(--dim);
+        font-size: 10px;
+        font-variant-numeric: tabular-nums;
+      }
+      dl {
+        display: grid;
+        grid-template-columns: max-content 1fr;
+        gap: 4px 16px;
+        margin: 0;
+      }
+      dt {
+        color: var(--dim);
+      }
+      dd {
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="bar">
+      <div class="seg" role="group" aria-label="View">
+        <button id="v-sample" aria-pressed="true">Sample</button>
+        <button id="v-water" aria-pressed="false">Waterfall</button>
+        <button id="v-chars" aria-pressed="false">Characters</button>
+        <button id="v-info" aria-pressed="false">Details</button>
+      </div>
+      <input
+        id="text"
+        type="text"
+        aria-label="Sample text"
+        maxlength="400"
+        spellcheck="false"
+        autocomplete="off"
+      />
+      <button id="reset" title="Back to the default sample text">Reset</button>
+      <label id="sizelabel"
+        >Size
+        <input id="size" type="range" min="12" max="128" step="1" value="48" />
+        <span id="sizeout">48px</span>
+      </label>
+    </div>
+    <div id="info" role="status"></div>
+    <div id="note" class="callout" hidden></div>
+    <main id="main" tabindex="0">
+      <p id="msg" class="msg">Waiting…</p>
+      <section id="p-sample" hidden>
+        <p id="big" class="f sample"></p>
+        <p class="f line" style="font-size: 32px">ABCDEFGHIJKLMNOPQRSTUVWXYZ</p>
+        <p class="f line" style="font-size: 32px">abcdefghijklmnopqrstuvwxyz</p>
+        <p class="f line" style="font-size: 32px">0123456789 .,:;!?&amp;@#%()[]{}“”‘’—–…</p>
+      </section>
+      <section id="p-water" hidden></section>
+      <section id="p-chars" hidden>
+        <label
+          >Block
+          <select id="block"></select
+        ></label>
+        <p id="blockinfo" class="msg"></p>
+        <div id="grid" class="grid"></div>
+      </section>
+      <section id="p-info" hidden>
+        <dl id="details"></dl>
+      </section>
+    </main>
+    <script src="font.js"></script>
+    <script>
+      // A file's contents are untrusted. The browser's own font loader decides what a file is
+      // and draws it; this page only adds the loaded font under a name of its own, and every
+      // string from the file (names, versions) is shown with textContent.
+      const DEFAULT_TEXT = "The quick brown fox jumps over the lazy dog";
+      const FAMILY = "FolioPreviewFont";
+      const $ = (id) => document.getElementById(id);
+      const main = $("main");
+
+      // The page talks to Folio with messages; see docs/PLUGINS.md.
+      let nextId = 1;
+      const pending = new Map();
+      function call(method, params) {
+        return new Promise((resolve, reject) => {
+          const id = nextId++;
+          pending.set(id, { resolve, reject });
+          parent.postMessage({ folio: 1, id, method, params }, "*");
+        });
+      }
+      window.addEventListener("message", (e) => {
+        const m = e.data;
+        if (!m || m.folio !== 1) return;
+        if (m.id !== undefined) {
+          const waiting = pending.get(m.id);
+          pending.delete(m.id);
+          if (m.error !== undefined) waiting?.reject(new Error(m.error));
+          else waiting?.resolve(m.result);
+        } else if (m.event === "preview" && m.preview === "font") {
+          open(m.path);
+        }
+      });
+
+      const fmt = (n) =>
+        n < 1024
+          ? `${n} bytes`
+          : n < 1048576
+            ? `${(n / 1024).toFixed(1)} KB`
+            : `${(n / 1048576).toFixed(1)} MB`;
+      const hex = (cp) => cp.toString(16).toUpperCase().padStart(4, "0");
+
+      async function unpack(format, bytes) {
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format));
+        return new Uint8Array(await new Response(stream).arrayBuffer());
+      }
+      const tools = {
+        inflate: typeof DecompressionStream === "function" ? (b) => unpack("deflate", b) : null,
+        brotli: null,
+      };
+      if (typeof DecompressionStream === "function") {
+        try {
+          new DecompressionStream("brotli");
+          tools.brotli = (b) => unpack("brotli", b);
+        } catch {
+          // This browser has no Brotli: a WOFF2 file is drawn, but its names are not read.
+        }
+      }
+
+      let generation = 0;
+      let view = "sample";
+      let loaded = null; // { font, size, face }
+      let sample = DEFAULT_TEXT;
+      let drawn = false;
+      let current = null; // a font that was drawn: { has }
+      let face = null;
+      let blockIndex = 0;
+
+      function setMessage(text) {
+        const m = $("msg");
+        m.textContent = text;
+        m.hidden = !text;
+      }
+      function showNote(text) {
+        const n = $("note");
+        n.textContent = text ?? "";
+        n.hidden = !text;
+      }
+
+      async function readAll(path) {
+        const chunks = [];
+        let at = 0;
+        let size = 0;
+        for (;;) {
+          const r = await call("readBytes", { path, offset: at, length: 1024 * 1024 });
+          size = r.size;
+          if (size > Font.MAX_BYTES) return { size, bytes: null };
+          chunks.push(r.data);
+          if (r.end >= r.size || r.end <= at) break;
+          at = r.end;
+        }
+        return { size, bytes: Font.concat(chunks) };
+      }
+
+      async function open(path) {
+        const mine = ++generation;
+        view = "sample";
+        drawn = false;
+        current = null;
+        if (face) {
+          document.fonts.delete(face);
+          face = null;
+        }
+        $("info").textContent = "";
+        showNote("");
+        $("details").replaceChildren();
+        setMessage("Loading…");
+        syncControls();
+        try {
+          const { size, bytes } = await readAll(path);
+          if (mine !== generation) return;
+          if (!bytes) {
+            setMessage(
+              `This font is ${fmt(size)}, more than the ${fmt(Font.MAX_BYTES)} the viewer loads.`,
+            );
+            return;
+          }
+          let parsed = null;
+          let parseError = null;
+          try {
+            parsed = await Font.read(bytes, tools);
+          } catch (e) {
+            parseError = e;
+          }
+          if (mine !== generation) return;
+          const bits = [];
+          if (parsed?.info.family) {
+            bits.push(
+              [parsed.info.family, parsed.info.style].filter(Boolean).join(" ") ||
+                parsed.info.family,
+            );
+          }
+          if (parsed?.info.glyphs != null) bits.push(`${parsed.info.glyphs} glyphs`);
+          bits.push(fmt(size));
+          $("info").textContent = bits.join(" · ");
+          showDetails(parsed, size);
+          try {
+            const f = new FontFace(FAMILY, bytes.slice().buffer);
+            await f.load();
+            if (mine !== generation) return;
+            document.fonts.add(f);
+            face = f;
+            drawn = true;
+            current = { has: parsed?.has ?? null };
+            setMessage("");
+            const notes = parsed?.notes ?? [];
+            showNote(notes.length ? `Some details could not be read: ${notes.join("; ")}` : "");
+          } catch {
+            if (mine !== generation) return;
+            setMessage("");
+            showNote(
+              parseError
+                ? `${parseError.message}. The browser could not draw this file as a font.`
+                : "The browser could not draw this file as a font. Its details are shown.",
+            );
+            view = "info";
+          }
+          buildBlocks();
+          render();
+          syncControls();
+        } catch (e) {
+          if (mine === generation) setMessage(e.message);
+        }
+      }
+
+      function showDetails(parsed, size) {
+        const rows = [];
+        const add = (k, v) => {
+          if (v !== null && v !== undefined && v !== "") rows.push([k, String(v)]);
+        };
+        if (parsed) {
+          const i = parsed.info;
+          add("Family", i.family);
+          add("Style", i.style);
+          add("Full name", i.fullName);
+          add("PostScript name", i.postscript);
+          add("Version", i.version);
+          add("Glyphs", i.glyphs);
+          add("Outlines", i.outlines);
+          add("Format", parsed.kind.toUpperCase());
+          add("Tables", i.tables);
+        }
+        add("File size", fmt(size));
+        const dl = $("details");
+        dl.replaceChildren();
+        for (const [k, v] of rows) {
+          const dt = document.createElement("dt");
+          dt.textContent = k;
+          const dd = document.createElement("dd");
+          dd.textContent = v;
+          dl.append(dt, dd);
+        }
+      }
+
+      // ---- Views ----
+
+      function render() {
+        const text = sample || " ";
+        $("big").textContent = text;
+        $("big").style.fontSize = `${$("size").value}px`;
+        const water = $("p-water");
+        water.replaceChildren();
+        for (const px of Font.SIZES) {
+          const row = document.createElement("div");
+          row.className = "row";
+          const label = document.createElement("span");
+          label.className = "px";
+          label.textContent = `${px}px`;
+          const t = document.createElement("div");
+          t.className = "f";
+          t.style.fontSize = `${px}px`;
+          t.textContent = text;
+          row.append(label, t);
+          water.append(row);
+        }
+        renderBlock();
+      }
+
+      function buildBlocks() {
+        const sel = $("block");
+        sel.replaceChildren();
+        const has = current?.has;
+        let first = -1;
+        Font.BLOCKS.forEach((b, i) => {
+          const o = document.createElement("option");
+          o.value = String(i);
+          if (has) {
+            const { total, size } = Font.inBlock(has, b, 0);
+            o.textContent = `${b.name} (${total}/${size})`;
+            if (total === 0) o.disabled = true;
+            else if (first < 0) first = i;
+          } else {
+            o.textContent = b.name;
+            if (first < 0) first = i;
+          }
+          sel.append(o);
+        });
+        blockIndex = Math.max(first, 0);
+        sel.value = String(blockIndex);
+      }
+
+      function renderBlock() {
+        const grid = $("grid");
+        grid.replaceChildren();
+        const block = Font.BLOCKS[blockIndex];
+        const info = $("blockinfo");
+        if (!current) {
+          info.textContent = "";
+          return;
+        }
+        const has = current.has;
+        let chars;
+        if (has) {
+          const r = Font.inBlock(has, block, 1024);
+          chars = r.chars;
+          info.textContent =
+            `${r.total} of ${r.size} characters in this block` +
+            (r.total > chars.length ? `; the first ${chars.length} are shown` : "");
+        } else {
+          // Without a character map, show the block and let the browser's fallback show gaps.
+          chars = [];
+          for (let cp = block.from; cp <= block.to && chars.length < 256; cp++) chars.push(cp);
+          info.textContent = "This font's character map could not be read, so gaps are not marked.";
+        }
+        const frag = document.createDocumentFragment();
+        for (const cp of chars) {
+          const cell = document.createElement("div");
+          cell.className = "cell";
+          cell.title = `U+${hex(cp)}`;
+          const g = document.createElement("span");
+          g.className = "f";
+          g.textContent = String.fromCodePoint(cp);
+          const code = document.createElement("small");
+          code.textContent = hex(cp);
+          cell.append(g, code);
+          frag.append(cell);
+        }
+        grid.append(frag);
+      }
+
+      const PANES = { sample: "p-sample", water: "p-water", chars: "p-chars", info: "p-info" };
+      const BUTTONS = { sample: "v-sample", water: "v-water", chars: "v-chars", info: "v-info" };
+      function syncControls() {
+        for (const v of Object.keys(PANES)) {
+          const on = v === view;
+          $(PANES[v]).hidden = !on || (!drawn && v !== "info");
+          $(BUTTONS[v]).setAttribute("aria-pressed", String(on));
+          if (v !== "info") $(BUTTONS[v]).disabled = !drawn;
+        }
+        $("sizelabel").hidden = view !== "sample";
+        $("text").disabled = !drawn;
+        $("reset").disabled = !drawn;
+      }
+
+      for (const [v, id] of Object.entries(BUTTONS)) {
+        $(id).onclick = () => {
+          view = v;
+          syncControls();
+        };
+      }
+      $("text").value = DEFAULT_TEXT;
+      $("text").addEventListener("input", () => {
+        sample = Font.cleanSample($("text").value);
+        render();
+      });
+      $("reset").onclick = () => {
+        sample = DEFAULT_TEXT;
+        $("text").value = DEFAULT_TEXT;
+        render();
+      };
+      $("size").addEventListener("input", () => {
+        $("sizeout").textContent = `${$("size").value}px`;
+        $("big").style.fontSize = `${$("size").value}px`;
+      });
+      $("block").addEventListener("change", () => {
+        blockIndex = Number($("block").value);
+        renderBlock();
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Tab" || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.target === document.body) main.focus();
+      });
+
+      buildBlocks();
+      syncControls();
+      parent.postMessage({ folio: 1, event: "ready" }, "*");
+    </script>
+  </body>
+</html>
