@@ -4,6 +4,8 @@
 //! and never overwrites it.
 
 use serde::Serialize;
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -38,20 +40,56 @@ pub struct Conflict {
 /// don't collide with themselves: copying them there makes a numbered copy, and moving
 /// them is a no-op.
 pub fn find(sources: &[PathBuf], dest: &Path) -> Vec<Conflict> {
-    find_with(sources, dest, bin_guard::fits_in_bin)
+    let bin = bin_guard::Probe::default();
+    find_with(sources, dest, |p| bin.fits(p))
 }
 
 fn find_with(sources: &[PathBuf], dest: &Path, can_trash: impl Fn(&Path) -> bool) -> Vec<Conflict> {
+    let held = OnceCell::new();
+    let held = || held.get_or_init(|| Held::by(sources));
     sources
         .iter()
-        .filter_map(|source| conflict(source, dest, sources, &can_trash))
+        .filter_map(|source| conflict(source, dest, &held, &can_trash))
         .collect()
 }
 
-fn conflict(
+/// Every item of a batch and every folder above one, as spelled and with links resolved.
+/// Worked out once, so asking whether a folder holds any of them does not mean looking at
+/// each item for each collision.
+struct Held {
+    spelled: HashSet<PathBuf>,
+    real: HashSet<PathBuf>,
+}
+
+impl Held {
+    fn by(items: &[PathBuf]) -> Self {
+        let mut held = Self {
+            spelled: HashSet::new(),
+            real: HashSet::new(),
+        };
+        for item in items {
+            let Ok(item) = comparable(item) else { continue };
+            let up = |set: &mut HashSet<PathBuf>, path: &Path| {
+                for above in path.ancestors() {
+                    // What is above a folder already there is there too.
+                    if !set.insert(above.to_path_buf()) {
+                        break;
+                    }
+                }
+            };
+            if let Ok(real) = fs::canonicalize(&item) {
+                up(&mut held.real, &real);
+            }
+            up(&mut held.spelled, &item);
+        }
+        held
+    }
+}
+
+fn conflict<'a>(
     source: &Path,
     dest: &Path,
-    all: &[PathBuf],
+    held: &impl Fn() -> &'a Held,
     can_trash: &impl Fn(&Path) -> bool,
 ) -> Option<Conflict> {
     let name = source.file_name()?;
@@ -71,7 +109,7 @@ fn conflict(
             .and_then(|d| i64::try_from(d.as_millis()).ok())
     };
     Some(Conflict {
-        can_replace: can_replace(source, &existing, dest, all, can_trash),
+        can_replace: can_replace(source, &existing, dest, held, can_trash),
         existing_id: super::identity(&existing),
         source: source.to_path_buf(),
         name: name.to_string_lossy().into_owned(),
@@ -93,11 +131,11 @@ fn conflict(
     })
 }
 
-fn can_replace(
+fn can_replace<'a>(
     source: &Path,
     existing: &Path,
     dest: &Path,
-    all: &[PathBuf],
+    held: &impl Fn() -> &'a Held,
     can_trash: &impl Fn(&Path) -> bool,
 ) -> bool {
     // Without identities the existing item can't be told apart from the source, and
@@ -124,10 +162,9 @@ fn can_replace(
     };
     // The existing item must not be, or hold, any of the items being copied or moved,
     // and the source must not hold the destination (which would fail right after trashing).
-    let holds_another = all
-        .iter()
-        .filter_map(|other| comparable(other).ok())
-        .any(|other| holds(&other, &existing));
+    let held = held();
+    let holds_another =
+        held.spelled.contains(&existing) || real(&existing).is_some_and(|e| held.real.contains(&e));
     !holds(&source, &existing)
         && !holds(&dest, &existing)
         && !holds(&dest, &source)
@@ -142,7 +179,8 @@ pub fn to_replace(
     replace: &[(PathBuf, Option<String>)],
     dest: &Path,
 ) -> io::Result<Vec<(PathBuf, String)>> {
-    to_replace_with(sources, replace, dest, bin_guard::fits_in_bin)
+    let bin = bin_guard::Probe::default();
+    to_replace_with(sources, replace, dest, |p| bin.fits(p))
 }
 
 fn to_replace_with(
@@ -151,11 +189,15 @@ fn to_replace_with(
     dest: &Path,
     can_trash: impl Fn(&Path) -> bool,
 ) -> io::Result<Vec<(PathBuf, String)>> {
+    if replace.is_empty() {
+        return Ok(Vec::new());
+    }
     let found = find_with(sources, dest, can_trash);
-    let mut seen_ids = std::collections::HashSet::new();
+    let by_source: HashMap<&PathBuf, &Conflict> = found.iter().map(|c| (&c.source, c)).collect();
+    let mut seen_ids = HashSet::new();
     let mut doomed: Vec<(PathBuf, String)> = Vec::new();
     for (source, shown) in replace {
-        let c = found.iter().find(|c| &c.source == source).ok_or_else(|| {
+        let c = by_source.get(source).ok_or_else(|| {
             io::Error::new(
                 ErrorKind::InvalidInput,
                 format!("Nothing to replace for \"{}\"", source.display()),
@@ -312,6 +354,31 @@ mod tests {
             err.to_string().contains("changed since it was shown"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn one_item_that_holds_another_source_is_found_among_many() {
+        let t = tmp();
+        let dest = t.path().join("dest");
+        // `dest/box` holds one of the sources, so it alone may not be replaced.
+        let inner = file(&dest.join("box").join("inner.txt"), "inside");
+        let outer = t.path().join("from").join("box");
+        fs::create_dir_all(&outer).unwrap();
+        let mut sources = vec![outer.clone(), inner];
+        for i in 0..2_000 {
+            let name = format!("{i}.txt");
+            sources.push(file(&t.path().join("from").join(&name), "new"));
+            file(&dest.join(&name), "old");
+        }
+        let found = find_with(&sources, &dest, |_| true);
+        assert!(
+            !found
+                .iter()
+                .find(|c| c.source == outer)
+                .unwrap()
+                .can_replace
+        );
+        assert_eq!(found.iter().filter(|c| c.can_replace).count(), 2_000);
     }
 
     #[test]

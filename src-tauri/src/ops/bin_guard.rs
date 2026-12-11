@@ -3,8 +3,10 @@
 //! Recycle Bin") or a file or folder bigger than the room left. Those are held back and reported, so a
 //! delete is never silently a permanent one (ADR 0003).
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 /// Whether `path` is inside an operating system's bin: Windows' `$Recycle.Bin`, or on other
@@ -236,40 +238,79 @@ pub fn screen_with(
     }
 }
 
-/// Whether `path` can be moved to its volume's Recycle Bin right now, without reserving
-/// room in `held`. Uses the same checks as [`screen_with`]: not already in a bin (even
-/// through a link), the volume has a bin, and `path` fits in the room left after what
-/// running jobs have set aside.
+/// One question to a fresh [`Probe`], with the bins stood in for.
+#[cfg(test)]
 pub fn fits_in_bin_with(
     held: &Held,
     path: &Path,
     key_of: impl Fn(&Path) -> String,
     room_of: impl Fn(&Path) -> Option<u64>,
 ) -> bool {
-    let folder = path.parent().map_or_default(Path::to_path_buf);
-    let real = std::fs::canonicalize(&folder).ok();
-    if is_in_bin(path, real.as_deref()) {
-        return false;
-    }
-    let key = key_of(path);
-    // Noted before the room is read, so nothing given back after it is missed.
-    let back_then = held.lock().given_back.get(&key).copied().unwrap_or(0);
-    let Some(room) = room_of(path) else {
-        return false;
-    };
-    let size = size_up_to(path, room);
-    let used = held.lock().used_since(&key, back_then);
-    size <= room.saturating_sub(used)
+    Probe::default().fits_with(held, path, key_of, room_of)
 }
 
-/// [`fits_in_bin_with`] for the bins of this computer and what all jobs here have set aside.
-pub fn fits_in_bin(path: &Path) -> bool {
-    fits_in_bin_with(
-        &HELD,
-        path,
-        |p| crate::platform::bin_volume(p).key,
-        crate::platform::recycle_limit,
-    )
+/// Whether items can be moved to their volumes' Recycle Bins right now, without reserving
+/// room: not already in a bin (even through a link), the volume has a bin, and each item on
+/// its own fits in the room left after what running jobs have set aside. Where each folder
+/// really is and the room each bin has left are asked for once, as in [`screen_with`]:
+/// asking the system for the room takes milliseconds, which adds up to minutes over a large
+/// folder. The answers go stale, so a probe is for one round of questions only; what is
+/// moved is still screened when it is moved.
+#[derive(Default)]
+pub struct Probe {
+    folders: RefCell<HashMap<PathBuf, Rc<Folder>>>,
+    /// Per volume: its room (`None`: no bin) and what had been given back when it was read.
+    rooms: RefCell<HashMap<String, (Option<u64>, u64)>>,
+}
+
+impl Probe {
+    pub fn fits(&self, path: &Path) -> bool {
+        self.fits_with(
+            &HELD,
+            path,
+            |p| crate::platform::bin_volume(p).key,
+            crate::platform::recycle_limit,
+        )
+    }
+
+    fn fits_with(
+        &self,
+        held: &Held,
+        path: &Path,
+        key_of: impl Fn(&Path) -> String,
+        room_of: impl Fn(&Path) -> Option<u64>,
+    ) -> bool {
+        let folder = path.parent().map_or_default(Path::to_path_buf);
+        let here = Rc::clone(
+            self.folders
+                .borrow_mut()
+                .entry(folder.clone())
+                .or_insert_with(|| {
+                    Rc::new(Folder {
+                        key: key_of(path),
+                        real: std::fs::canonicalize(&folder).ok(),
+                    })
+                }),
+        );
+        if is_in_bin(path, here.real.as_deref()) {
+            return false;
+        }
+        let &mut (room, back_then) = self
+            .rooms
+            .borrow_mut()
+            .entry(here.key.clone())
+            .or_insert_with(|| {
+                // Noted before the room is read, so nothing given back after it is missed.
+                let back = held.lock().given_back.get(&here.key).copied().unwrap_or(0);
+                (room_of(path), back)
+            });
+        let Some(room) = room else {
+            return false;
+        };
+        let size = size_up_to(path, room);
+        let used = held.lock().used_since(&here.key, back_then);
+        size <= room.saturating_sub(used)
+    }
 }
 
 /// [`screen_with`] for the bins of this computer and what all jobs here have set aside.
@@ -285,6 +326,34 @@ pub fn screen(targets: Vec<PathBuf>) -> Screened<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_probe_asks_each_volume_for_its_room_once() {
+        let t = tempfile::tempdir().unwrap();
+        let small = file(t.path(), "small", 10);
+        let big = file(t.path(), "big", 200);
+        let asked = std::cell::Cell::new(0);
+        let held = Held::new();
+        let probe = Probe::default();
+        let fits = |path: &Path| {
+            probe.fits_with(
+                &held,
+                path,
+                |_| "v".to_owned(),
+                |_| {
+                    asked.set(asked.get() + 1);
+                    Some(100)
+                },
+            )
+        };
+        assert!(fits(&small));
+        assert!(!fits(&big));
+        assert!(
+            fits(&small),
+            "one item's room is not set aside for the next"
+        );
+        assert_eq!(asked.get(), 1);
+    }
 
     fn file(dir: &Path, name: &str, size: usize) -> PathBuf {
         let p = dir.join(name);
@@ -405,7 +474,7 @@ mod tests {
         let b = file(dir.path(), "b", 60);
         let held = Held::new();
         let first = screen_in(&held, vec![a], Some(100));
-        let first = std::cell::RefCell::new(Some(first));
+        let first = RefCell::new(Some(first));
         // The second job reads the room while the first is still running; the first ends
         // before the second has counted its files. Its 60 is in the bin by then, but the
         // room that was read does not show it.
@@ -513,7 +582,7 @@ mod tests {
         let a = file(dir.path(), "a", 60);
         let b = file(dir.path(), "b", 60);
         let held = Held::new();
-        let first = std::cell::RefCell::new(Some(screen_in(&held, vec![a], Some(100))));
+        let first = RefCell::new(Some(screen_in(&held, vec![a], Some(100))));
 
         // First job finishes (giving back 60 bytes) while room_of is reading a stale 100.
         let fits = fits_in_bin_with(

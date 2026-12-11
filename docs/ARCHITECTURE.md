@@ -76,6 +76,12 @@ Export and import (`tags.rs`, `Backup`): a file identity means nothing on anothe
 
 Smart folders (`smart.rs`) are saved searches kept in the same SQLite file as the tags. A smart folder stores its criteria (tags that must all be present, part of a name or a `*`/`?` pattern, changed within N days, an optional folder), not its results: opening one works the answer out again, so it is never stale. With tags it asks the tag index, then keeps the items that are still where they were tagged and fit the rest. With no tag it walks its folder with the search code, which drops items older than the window before counting them against its cap, and gives up (and stops the walk) after a minute. A tag it names that was deleted makes it fail with a message, not widen. The window shows the result like a tag view and re-reads it every 15 seconds (later after a slow one), when the window comes back to the front, and after any change it makes itself.
 
+### Comparing folders
+
+`compare.rs` walks two folders side by side and only reads. Names are paired exactly, then by lower case on Windows. A folder on one side is a single row and is not walked. Links and junctions are compared by where they point and never followed; folders that are only in the cloud are not listed and such files are not read; a folder that can't be read is reported as skipped, never as missing. Files of equal size count as the same if their times are within two seconds (FAT keeps them to that), or, with "Check file contents", if their SHA-256 match.
+
+"Copy to left/right" takes what is missing or changed later on the other side. The core checks the plan against the disk again (no `..`, every folder on the way still a real folder, never a folder over anything), asks about names already taken through the usual conflict dialog, and runs as one queue job and one undo step, replacements going to the Recycle Bin first (ADR 0003).
+
 ### Disk scanning
 
 - Parallel walk (`jwalk`) in a background task, results cached in SQLite per volume.

@@ -10,6 +10,7 @@ mod cleanup;
 mod cleanup_corpus;
 mod cleanup_temp;
 mod commands;
+mod compare;
 mod crash;
 mod default_manager;
 mod fs;
@@ -229,6 +230,7 @@ pub fn run() {
         .manage(commands::Measuring::default())
         .manage(commands::Hashing::default())
         .manage(commands::Searching::default())
+        .manage(commands::Comparing::default())
         .manage(commands::SmartWalks::default())
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -314,6 +316,9 @@ pub fn run() {
                 window.state::<watch::DirWatcher>().unwatch(window.label());
                 window
                     .state::<commands::Hashing>()
+                    .cancel_window(window.label());
+                window
+                    .state::<commands::Comparing>()
                     .cancel_window(window.label());
             }
             _ => {}
@@ -418,6 +423,10 @@ pub fn run() {
             commands::checksum_cancel,
             commands::search_dir,
             commands::search_cancel,
+            commands::compare_dirs,
+            commands::compare_cancel,
+            commands::compare_conflicts,
+            commands::compare_copy,
             commands::scan_roots,
             commands::scan_categories,
             commands::list_drives,

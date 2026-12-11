@@ -3,6 +3,7 @@ import type { Digests } from "$lib/checksum";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { ArchiveListing } from "$lib/archive";
+import type { CompareRow } from "$lib/compare";
 import { binName } from "$lib/shortcuts";
 import type { ImageInfo } from "$lib/imageinfo";
 
@@ -834,6 +835,57 @@ export async function searchDir(
   await invoke<void>("search_dir", { id, dir, query, events });
 }
 export const searchCancel = (id: number) => invoke<void>("search_cancel", { id });
+
+/** How a folder comparison ended (`compare::Outcome`). */
+export interface CompareOutcome {
+  scanned: number;
+  /** Identical items found, including any past what was sent. */
+  identical: number;
+  cancelled: boolean;
+  truncated: boolean;
+}
+
+export type CompareEvent =
+  { kind: "rows"; rows: CompareRow[] } | ({ kind: "done" } & CompareOutcome);
+
+/** Ids start from the time, so a reloaded page does not reuse one still in use. */
+let compareIds = Date.now();
+
+/**
+ * Compares two folders without changing either; rows arrive through `onEvent`. `cancel`
+ * stops it.
+ */
+export function startCompare(
+  left: string,
+  right: string,
+  options: { contents: boolean; hidden: boolean },
+  onEvent: (event: CompareEvent) => void,
+): { done: Promise<void>; cancel: () => void } {
+  const id = ++compareIds;
+  let running = true;
+  const events = new Channel<CompareEvent>();
+  events.onmessage = onEvent;
+  const done = invoke<void>("compare_dirs", { id, left, right, options, events }).finally(() => {
+    running = false;
+  });
+  const cancel = () => {
+    if (running) invoke("compare_cancel", { id }).catch(() => {});
+    running = false;
+  };
+  return { done, cancel };
+}
+
+/** The items whose names are taken on the other side, to ask about before copying them. */
+export const compareConflicts = (from: string, to: string, items: string[]) =>
+  invoke<{ path: string; conflict: Conflict }[]>("compare_conflicts", { from, to, items });
+
+/** Copies these paths below `from` to the same places below `to`, as one job and undo step. */
+export const compareCopy = (
+  from: string,
+  to: string,
+  items: string[],
+  replace: { path: string; id: string | null }[],
+) => invoke<number>("compare_copy", { from, to, items, replace });
 
 /** Which build this is and what it runs on (`about::AppInfo`). */
 export interface AppInfo {

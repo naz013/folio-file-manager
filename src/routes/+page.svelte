@@ -10,6 +10,8 @@
     createFolder,
     openTerminal,
     findConflicts,
+    compareConflicts,
+    compareCopy,
     tagCreate,
     tagDelete,
     tagRename,
@@ -133,6 +135,8 @@
   /** What this system calls its bin. */
   const bin = binName();
   import ConflictDialog from "$lib/components/ConflictDialog.svelte";
+  import CompareView from "$lib/components/CompareView.svelte";
+  import type { CompareSide } from "$lib/compare";
   import ContextMenu, { type MenuItem } from "$lib/components/ContextMenu.svelte";
   import QuickLook from "$lib/components/QuickLook.svelte";
   import TagsView from "$lib/components/TagsView.svelte";
@@ -483,6 +487,7 @@
               run: () => copyAsText(sidePane?.selectedPaths() ?? paths, "path"),
             },
             ...(file ? [{ label: "Copy SHA-256", run: () => copySha256(file.path) }] : []),
+            ...compareItems(sidePane?.selectedEntries() ?? []),
             "separator",
             {
               label: `Move to ${bin}`,
@@ -494,6 +499,7 @@
             { label: "More options", run: () => nativeMenu(paths) },
           ]
         : [
+            ...compareItems([]),
             { label: "Open in terminal", run: () => terminalIn(folder) },
             { label: "More options", run: () => nativeMenu([folder]) },
           ],
@@ -1194,6 +1200,66 @@
       }
     }
     return choices;
+  }
+
+  // ---- Comparing folders ----
+
+  /** The two folders being compared; null when the comparison is closed. */
+  let comparing = $state<{ left: string; right: string } | null>(null);
+
+  /** The two folders of a selection, to compare them; null for any other selection. */
+  const folderPair = (picked: Entry[]) =>
+    picked.length === 2 && picked.every((e) => e.isDir)
+      ? { left: picked[0].path, right: picked[1].path }
+      : null;
+
+  /** The folders of the two panes; null unless both show one. */
+  const panePair = () =>
+    showSide && !noFolder && settings.secondPath
+      ? { left: path, right: settings.secondPath }
+      : null;
+
+  /** Menu entries that start a comparison, for whichever pairs there are. */
+  function compareItems(picked: Entry[]): MenuItem[] {
+    const pair = inBin ? null : folderPair(picked);
+    const panes = picked.length ? null : panePair();
+    return [
+      ...(pair ? [{ label: "Compare folders", run: () => (comparing = pair) }] : []),
+      ...(panes ? [{ label: "Compare the two panes", run: () => (comparing = panes) }] : []),
+    ];
+  }
+
+  /**
+   * Copies what the comparison found missing or newer: first the questions about names
+   * already taken, then one job in the queue.
+   */
+  async function copyAcross(fromSide: CompareSide, items: string[]) {
+    const session = comparing;
+    if (!session || asking) return;
+    const { left, right } = session;
+    const [from, to] = fromSide === "left" ? [left, right] : [right, left];
+    const clashes = await run(() => compareConflicts(from, to, items));
+    // Closed while the names were being checked: nothing more is asked or copied.
+    if (!clashes || comparing !== session) return;
+    let choices: Record<string, Choice> = {};
+    if (clashes.length) {
+      const asked = await askAboutConflicts(
+        clashes.map((c) => c.conflict),
+        "copy",
+      );
+      if (!asked || comparing !== session) return;
+      choices = asked;
+    }
+    const skipped = new Set(
+      clashes.filter((c) => choices[c.conflict.source] === "skip").map((c) => c.path),
+    );
+    const wanted = items.filter((item) => !skipped.has(item));
+    if (!wanted.length) return;
+    const replace = clashes
+      .filter((c) => choices[c.conflict.source] === "replace")
+      .map((c) => ({ path: c.conflict.source, id: c.conflict.existingId }));
+    const id = await run(() => compareCopy(from, to, wanted, replace));
+    if (id !== undefined) comparing = null;
   }
 
   // ---- Operations queue ----
@@ -2401,6 +2467,10 @@
     const toCopy = activePaths(picked);
     const anyToCopy = toCopy.length > 0;
     const toHash = inBin ? null : activeFile(picked);
+    const pair = inBin
+      ? null
+      : folderPair(sideActive ? (sidePane?.selectedEntries() ?? []) : picked);
+    const panes = panePair();
     // The tiles show in the grid, and in the gallery where it falls back to one (a search).
     const gridOn = !place && (view === "grid" || (view === "gallery" && !!(resultView || search)));
     const action = (label: string, detail: string | undefined, run: () => void, when = true) =>
@@ -2416,6 +2486,8 @@
       ...action("Copy name", undefined, () => copyAsText(toCopy, "name"), anyToCopy),
       ...action("Copy parent path", undefined, () => copyAsText(toCopy, "parent"), anyToCopy),
       ...action("Copy SHA-256", undefined, () => toHash && copySha256(toHash), !!toHash),
+      ...action("Compare folders", undefined, () => (comparing = pair), !!pair),
+      ...action("Compare the two panes", undefined, () => (comparing = panes), !!panes),
       ...action("Paste", hintFor("paste"), paste, !noFolder),
       ...action("Open the clipboard shelf", hintFor("shelf"), () => (shelfOpen = true)),
       ...action(
@@ -2717,6 +2789,7 @@
         run: () => copyAsText(activePaths(), "path"),
       },
       ...(one && !one.isDir ? [{ label: "Copy SHA-256", run: () => copySha256(one.path) }] : []),
+      ...compareItems(picked),
       ...(one ? [{ label: "Rename", hint: "F2", run: () => (renaming = one.path) }] : []),
       ...(picked.length > 1
         ? [{ label: "Rename…", hint: "F2", run: () => (bulkOpen = true) }]
@@ -2750,6 +2823,7 @@
         run: () => selectRange(0, visible.length - 1),
       },
       "separator",
+      ...compareItems([]),
       { label: "Open in terminal", run: () => terminalIn(path) },
       { label: "More options", run: () => nativeMenu([path]) },
     ];
@@ -3059,6 +3133,7 @@
       tagsOpen ||
       smartDialog ||
       workspaceDialog ||
+      comparing ||
       aboutOpen ||
       shortcutsOpen ||
       helpOpen ||
@@ -3762,6 +3837,16 @@
     <ContextMenu items={menu.items} x={menu.x} y={menu.y} onclose={() => (menu = null)} />
   {/if}
 
+  {#if comparing}
+    <CompareView
+      left={comparing.left}
+      right={comparing.right}
+      hidden={settings.showHidden}
+      oncopy={copyAcross}
+      onclose={() => (comparing = null)}
+    />
+  {/if}
+
   {#if asking}
     <!-- Keyed, so each conflict gets a fresh dialog with focus on Keep both. -->
     {#key asking.conflict.source}
@@ -3876,6 +3961,8 @@
     position: fixed;
     left: 50%;
     bottom: 44px;
+    /* Over the comparison, so what went wrong with it is seen. */
+    z-index: 60;
     transform: translateX(-50%);
     max-width: 560px;
     padding: 9px 14px;

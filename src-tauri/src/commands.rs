@@ -8,6 +8,7 @@
 
 use crate::cleanup;
 use crate::cleanup_temp;
+use crate::compare;
 use crate::fs::{self, Entry};
 use crate::journal::{self, Journal, Step};
 use crate::ops;
@@ -524,6 +525,10 @@ fn trash_steps(
         .into_iter()
         .filter(|p| std::fs::symlink_metadata(p).is_err())
         .collect();
+    // Finding the entries lists the whole bin: not for nothing.
+    if gone.is_empty() {
+        return (result, Vec::new());
+    }
     let ids = journal::trash_ids(&gone, started, &journal.trash_ids_in_use());
     let steps = gone
         .into_iter()
@@ -1651,6 +1656,165 @@ pub fn search_dir(
 #[tauri::command]
 pub fn search_cancel(window: tauri::WebviewWindow, jobs: tauri::State<'_, Searching>, id: u64) {
     jobs.flag(window.label(), id).store(true, Ordering::Relaxed);
+}
+
+/// What a folder comparison tells the window that started it.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CompareEvent {
+    /// More rows, folder by folder.
+    Rows { rows: Vec<compare::Row> },
+    /// The comparison is over; no event follows.
+    Done(compare::Outcome),
+}
+
+/// The comparisons under way, by the id the window gave each, so it can stop them.
+#[derive(Default)]
+pub struct Comparing(Hashing);
+
+impl Comparing {
+    /// Stops the comparisons of a window that is gone.
+    pub fn cancel_window(&self, window: &str) {
+        self.0.cancel_window(window);
+    }
+}
+
+/// Compares two folders and everything below them without changing either. Rows stream to
+/// `events`; the last event is `Done`. `compare_cancel` stops it.
+#[tauri::command(async)]
+pub fn compare_dirs(
+    window: tauri::WebviewWindow,
+    jobs: tauri::State<'_, Comparing>,
+    id: u64,
+    left: String,
+    right: String,
+    options: compare::Options,
+    events: tauri::ipc::Channel<CompareEvent>,
+) -> CmdResult<()> {
+    let cancel = jobs.0.flag(window.label(), id);
+    let outcome = compare::compare(
+        &PathBuf::from(left),
+        &PathBuf::from(right),
+        options,
+        &cancel,
+        &mut |rows| events.send(CompareEvent::Rows { rows }).is_ok(),
+    );
+    jobs.0.done(window.label(), id);
+    let outcome = outcome.map_err(|e| format!("Can't compare these folders: {e}"))?;
+    let _ = events.send(CompareEvent::Done(outcome));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn compare_cancel(window: tauri::WebviewWindow, jobs: tauri::State<'_, Comparing>, id: u64) {
+    jobs.0
+        .flag(window.label(), id)
+        .store(true, Ordering::Relaxed);
+}
+
+/// The `items` (paths below `from`) whose names are taken at the same place below `to`, to
+/// ask about before they are copied.
+#[tauri::command]
+pub async fn compare_conflicts(
+    from: String,
+    to: String,
+    items: Vec<String>,
+) -> CmdResult<Vec<compare::Clash>> {
+    blocking(move || {
+        compare::clashes(&PathBuf::from(from), &PathBuf::from(to), &items)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// A source whose namesake the person chose to replace, with the identity of the item shown.
+#[derive(Deserialize)]
+pub struct Replacement {
+    path: String,
+    id: Option<String>,
+}
+
+/// Starts copying `items` (paths below `from`) to the same places below `to`, as one job and
+/// one undo step; returns the job id. The plan is checked again when the job runs.
+/// `replace` names sources whose namesake goes to the Recycle Bin first.
+#[tauri::command(async)]
+pub fn compare_copy(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    queue: tauri::State<'_, Arc<Queue>>,
+    from: String,
+    to: String,
+    items: Vec<String>,
+    replace: Vec<Replacement>,
+) -> u64 {
+    let from = PathBuf::from(from);
+    let to = PathBuf::from(to);
+    let replace: Vec<(PathBuf, Option<String>)> = replace
+        .into_iter()
+        .map(|r| (PathBuf::from(r.path), r.id))
+        .collect();
+    let named: Vec<PathBuf> = items.iter().map(|item| from.join(item)).collect();
+    let label = describe("Copy", &named);
+    let lane = ops::volume_key(&to);
+    let title = label.clone();
+    let handle = app.clone();
+    let work: queue::Work = Box::new(move |progress| {
+        let journal = handle.state::<Journal>();
+        let groups = compare::plan(&from, &to, &items).map_err(|e| e.to_string())?;
+        let sources: Vec<PathBuf> = groups.iter().flat_map(compare::Group::sources).collect();
+        progress.set_totals(ops::total_bytes(&sources), sources.len() as u64);
+        let chosen: std::collections::HashMap<&PathBuf, &Option<String>> =
+            replace.iter().map(|(path, id)| (path, id)).collect();
+        let planned: std::collections::HashSet<&PathBuf> = sources.iter().collect();
+        if chosen.keys().any(|path| !planned.contains(*path)) {
+            return Err("Nothing was copied: the list of items to replace is out of date".into());
+        }
+        // Every replacement is checked before anything is touched.
+        let mut batches = Vec::new();
+        for group in &groups {
+            let sources = group.sources();
+            let here: Vec<_> = sources
+                .iter()
+                .filter_map(|s| chosen.get(s).map(|id| (s.clone(), (*id).clone())))
+                .collect();
+            let doomed = ops::conflicts::to_replace(&sources, &here, &group.dest)
+                .map_err(|e| e.to_string())?;
+            batches.push((sources, &group.dest, doomed));
+        }
+        let pending = begin(&journal, &label)?;
+        let mut steps = Vec::new();
+        let mut done = ops::Copied::default();
+        // Folder by folder, so one that fails leaves the later ones' files where they were.
+        let result = batches.iter().try_for_each(|(sources, dest, doomed)| {
+            // A cancel between folders must not send the next folder's files to the bin.
+            ops::progress::checkpoint().map_err(|e| e.to_string())?;
+            let (trashed, bin_steps) = trash_verified_with_steps(&journal, doomed);
+            let trashed = trashed.and_then(|()| every_one_in_the_bin(&bin_steps));
+            steps.extend(bin_steps);
+            trashed?;
+            let before = done.pairs.len();
+            let copied = ops::copy_into_with(sources, dest, &mut done).map_err(|e| e.to_string());
+            // Before the steps are recorded: a step remembers the copy's time.
+            compare::keep_times(&done.pairs[before..]);
+            steps.extend(
+                done.pairs[before..]
+                    .iter()
+                    .map(|(from, to)| Step::copied(from.clone(), to.clone())),
+            );
+            copied
+        });
+        journal.finish(pending, &steps);
+        result.map(|()| {
+            serde_json::to_value(Copied {
+                dest: to.to_string_lossy().into_owned(),
+                paths: strings(done.paths),
+                skipped: strings(done.skipped),
+                not_repointed: strings(done.not_repointed),
+            })
+            .unwrap_or_default()
+        })
+    });
+    queue.submit(window.label(), Kind::Copy, title, &lane, work)
 }
 
 #[tauri::command(async)]
