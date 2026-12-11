@@ -4,8 +4,8 @@ Quick Look for binary files: offsets, bytes and text, with a search for bytes or
 
 ## File types
 
-- **Quick Look** draws `.bin`, `.dat`, `.exe`, `.dll`, `.sys`, `.so`, `.dylib`, `.o`, `.obj`, `.lib`, `.class`, `.pyc`, `.wasm`, `.db`, `.sqlite`, `.sqlite3`, `.iso`, `.img`, `.dmp`, `.cab`.
-- **Page icons** are drawn for `.bin`, `.dat`, `.dll`, `.sys`, `.so`, `.dylib`, `.o`, `.obj`, `.lib`, `.class`, `.pyc`, `.wasm`, `.db`, `.sqlite`, `.sqlite3`, `.iso`, `.img`, `.dmp`, `.cab`.
+- **Quick Look** draws `.bin`, `.dat`, `.exe`, `.dll`, `.sys`, `.so`, `.dylib`, `.o`, `.obj`, `.lib`, `.class`, `.pyc`, `.wasm`, `.iso`, `.img`, `.dmp`, `.cab`.
+- **Page icons** are drawn for `.bin`, `.dat`, `.dll`, `.sys`, `.so`, `.dylib`, `.o`, `.obj`, `.lib`, `.class`, `.pyc`, `.wasm`, `.iso`, `.img`, `.dmp`, `.cab`.
 
 ## What it asks for
 

@@ -1,0 +1,15 @@
+{
+  "id": "sqlite-viewer",
+  "name": "SQLite viewer",
+  "version": "1.0.0",
+  "description": "Quick Look for SQLite databases: tables, views and indexes with row counts and schema, and the rows of each table to page through and search, read only.",
+  "api": 1,
+  "entry": "index.html",
+  "permissions": ["read"],
+  "previews": [
+    { "id": "sqlite", "title": "SQLite viewer", "extensions": ["sqlite", "sqlite3", "db"] }
+  ],
+  "thumbnails": [
+    { "extensions": ["sqlite", "sqlite3", "db"], "image": "thumb.svg", "color": "#0f7b8a" }
+  ]
+}

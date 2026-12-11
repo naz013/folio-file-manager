@@ -38,17 +38,18 @@ the bar rather than closing the door: the digests live in the program, which sit
 install folder, so someone who can rewrite the program can rewrite them too. A signed installer
 and an install folder only an administrator can write are what protect the program itself.
 
-| Plugin                                        | File types                                             | What it does                                                             |
-| --------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------ |
-| [Text viewer](plugins/text-viewer.md)         | text and code (`.txt`, `.ini`, `.yaml`, `.py`, `.rs`…) | Line numbers, wrapping, search; loads more of a large file as you scroll |
-| [JSON viewer](plugins/json-viewer.md)         | `.json`, `.geojson`, `.jsonld`, `.har`                 | A tree to fold and search, pretty and raw views, where a syntax error is |
-| [Markdown viewer](plugins/markdown-viewer.md) | `.md`, `.markdown`, `.mdown`, `.mkd`                   | Rendered safely, with search and a Source view                           |
-| [CSV viewer](plugins/csv-viewer.md)           | `.csv`, `.tsv`                                         | A sortable, filterable table; the delimiter is found for you             |
-| [Log viewer](plugins/log-viewer.md)           | `.log`, `.out`, `.err`                                 | Levels in colour, filters, follows a growing file                        |
-| [Hex viewer](plugins/hex-viewer.md)           | `.bin`, `.dat`, `.dll`, `.sqlite`, `.iso` and more     | Offsets, bytes and text, go to an offset, find bytes or text             |
-| [SVG viewer](plugins/svg-viewer.md)           | `.svg`                                                 | Zoom and pan, background toggle, viewBox readout, safe Source view       |
-| [Font viewer](plugins/font-viewer.md)         | `.ttf`, `.otf`, `.woff`, `.woff2`                      | Editable sample, size waterfall, character overview, names and glyphs    |
-| [Office viewer](plugins/office-viewer.md)     | `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`              | Text and tables, sortable sheets, slide outline, all offline             |
+| Plugin                                        | File types                                             | What it does                                                                 |
+| --------------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| [Text viewer](plugins/text-viewer.md)         | text and code (`.txt`, `.ini`, `.yaml`, `.py`, `.rs`…) | Line numbers, wrapping, search; loads more of a large file as you scroll     |
+| [JSON viewer](plugins/json-viewer.md)         | `.json`, `.geojson`, `.jsonld`, `.har`                 | A tree to fold and search, pretty and raw views, where a syntax error is     |
+| [Markdown viewer](plugins/markdown-viewer.md) | `.md`, `.markdown`, `.mdown`, `.mkd`                   | Rendered safely, with search and a Source view                               |
+| [CSV viewer](plugins/csv-viewer.md)           | `.csv`, `.tsv`                                         | A sortable, filterable table; the delimiter is found for you                 |
+| [Log viewer](plugins/log-viewer.md)           | `.log`, `.out`, `.err`                                 | Levels in colour, filters, follows a growing file                            |
+| [Hex viewer](plugins/hex-viewer.md)           | `.bin`, `.dat`, `.dll`, `.iso` and more                | Offsets, bytes and text, go to an offset, find bytes or text                 |
+| [SVG viewer](plugins/svg-viewer.md)           | `.svg`                                                 | Zoom and pan, background toggle, viewBox readout, safe Source view           |
+| [Font viewer](plugins/font-viewer.md)         | `.ttf`, `.otf`, `.woff`, `.woff2`                      | Editable sample, size waterfall, character overview, names and glyphs        |
+| [Office viewer](plugins/office-viewer.md)     | `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`              | Text and tables, sortable sheets, slide outline, all offline                 |
+| [SQLite viewer](plugins/sqlite-viewer.md)     | `.sqlite`, `.sqlite3`, `.db`                           | Tables, views and indexes with schema and row counts; paged, searchable rows |
 
 Each plugin has a page in [`docs/plugins/`](plugins/) with its file types, what it asks for, what it
 shows, its limits, how it is built and its thumbnail art. A new bundled plugin needs a page too: a test fails without one.

@@ -1,0 +1,741 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <meta http-equiv="x-dns-prefetch-control" content="off" />
+    <title>SQLite viewer</title>
+    <style>
+      :root {
+        --line: color-mix(in srgb, CanvasText 16%, transparent);
+        --dim: color-mix(in srgb, CanvasText 55%, transparent);
+        --soft: color-mix(in srgb, CanvasText 7%, transparent);
+        --hit: color-mix(in srgb, gold 45%, transparent);
+        --sel: color-mix(in srgb, Highlight 22%, transparent);
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        background: Canvas;
+        color: CanvasText;
+        font:
+          14px/1.5 system-ui,
+          sans-serif;
+      }
+      #info {
+        padding: 4px 10px;
+        border-bottom: 1px solid var(--line);
+        background: var(--soft);
+        color: var(--dim);
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      .callout {
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--line);
+        background: var(--hit);
+        font-size: 13px;
+      }
+      #shell {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+      }
+      #side {
+        flex: none;
+        width: 15em;
+        max-width: 40%;
+        overflow: auto;
+        border-right: 1px solid var(--line);
+        padding: 4px 0;
+      }
+      #side h2 {
+        margin: 8px 10px 2px;
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--dim);
+      }
+      #side button {
+        display: flex;
+        width: 100%;
+        gap: 8px;
+        align-items: baseline;
+        justify-content: space-between;
+        padding: 3px 10px;
+        font: inherit;
+        color: inherit;
+        text-align: left;
+        background: transparent;
+        border: 0;
+        cursor: pointer;
+      }
+      #side button:hover {
+        background: var(--soft);
+      }
+      #side button[aria-current="true"] {
+        background: var(--sel);
+      }
+      #side .n {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #side .c {
+        flex: none;
+        color: var(--dim);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+      #content {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--line);
+        font-size: 13px;
+      }
+      .bar h1 {
+        margin: 0 6px 0 0;
+        font-size: 14px;
+        overflow-wrap: anywhere;
+      }
+      button,
+      input[type="search"] {
+        padding: 3px 8px;
+        font: inherit;
+        color: inherit;
+        background: transparent;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+      }
+      #content button {
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      button[aria-pressed="true"] {
+        background: var(--hit);
+      }
+      .seg {
+        display: inline-flex;
+      }
+      .seg button {
+        border-radius: 0;
+        margin-left: -1px;
+      }
+      .seg button:first-child {
+        border-radius: 6px 0 0 6px;
+        margin-left: 0;
+      }
+      .seg button:last-child {
+        border-radius: 0 6px 6px 0;
+      }
+      #q {
+        flex: 1;
+        min-width: 10em;
+      }
+      .dim {
+        color: var(--dim);
+      }
+      .grow {
+        flex: 1;
+      }
+      main {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        outline-offset: -2px;
+      }
+      .msg {
+        margin: 12px 14px;
+        color: var(--dim);
+      }
+      table {
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+      th,
+      td {
+        padding: 2px 10px;
+        border-bottom: 1px solid var(--soft);
+        border-right: 1px solid var(--soft);
+        max-width: 28em;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        text-align: left;
+      }
+      th {
+        position: sticky;
+        top: 0;
+        background: Canvas;
+        border-bottom: 1px solid var(--line);
+        font-weight: 600;
+        z-index: 1;
+      }
+      th .t {
+        display: block;
+        font-weight: 400;
+        font-size: 11px;
+        color: var(--dim);
+      }
+      td.num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      td.null,
+      td.blob {
+        color: var(--dim);
+      }
+      td.null {
+        font-style: italic;
+      }
+      td.rowid {
+        color: var(--dim);
+        text-align: right;
+      }
+      .sql {
+        margin: 0;
+        padding: 10px 14px;
+        font:
+          12px/1.5 ui-monospace,
+          Consolas,
+          monospace;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .def {
+        margin: 12px 14px 0;
+        color: var(--dim);
+        font-size: 13px;
+      }
+      mark {
+        background: var(--hit);
+        color: inherit;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="info" hidden></div>
+    <div id="note" class="callout" hidden></div>
+    <div id="shell">
+      <nav id="side" aria-label="Tables, views and indexes" hidden></nav>
+      <div id="content">
+        <div class="bar" id="head" hidden>
+          <h1 id="title"></h1>
+          <span class="seg" id="views" role="group" aria-label="View">
+            <button type="button" id="v-rows" aria-pressed="true">Rows</button>
+            <button type="button" id="v-schema" aria-pressed="false">Schema</button>
+          </span>
+          <span id="tools" class="grow" style="display: contents">
+            <input id="q" type="search" placeholder="Search rows" aria-label="Search rows" />
+            <button type="button" id="stop" hidden>Stop</button>
+            <button type="button" id="prev" aria-label="Previous rows">&lsaquo;</button>
+            <span id="range" class="dim" aria-live="polite"></span>
+            <button type="button" id="next" aria-label="Next rows">&rsaquo;</button>
+          </span>
+        </div>
+        <main id="main" tabindex="0" aria-label="Database contents">
+          <p class="msg" id="msg" role="status">Reading the database…</p>
+          <div id="grid" hidden></div>
+        </main>
+      </div>
+    </div>
+    <script src="sqlite.js"></script>
+    <script>
+      // A file's contents are untrusted: every name, value and SQL text from the database is
+      // shown with textContent, and the page never runs any of it.
+      const PAGE = 100;
+      const COUNT_STEPS = 300;
+      const $ = (id) => document.getElementById(id);
+
+      // The page talks to Folio with messages; see docs/PLUGINS.md.
+      let nextId = 1;
+      const pending = new Map();
+      function call(method, params) {
+        return new Promise((resolve, reject) => {
+          const id = nextId++;
+          pending.set(id, { resolve, reject });
+          parent.postMessage({ folio: 1, id, method, params }, "*");
+        });
+      }
+      window.addEventListener("message", (e) => {
+        const m = e.data;
+        if (!m || m.folio !== 1) return;
+        if (m.id !== undefined) {
+          const waiting = pending.get(m.id);
+          pending.delete(m.id);
+          if (m.error !== undefined) waiting?.reject(new Error(m.error));
+          else waiting?.resolve(m.result);
+        } else if (m.event === "preview" && m.preview === "sqlite") {
+          open(m.path);
+        }
+      });
+
+      const fmt = (n) =>
+        n < 1024
+          ? `${n} bytes`
+          : n < 1048576
+            ? `${(n / 1024).toFixed(1)} KB`
+            : n < 1073741824
+              ? `${(n / 1048576).toFixed(1)} MB`
+              : `${(n / 1073741824).toFixed(2)} GB`;
+      const num = (n) => n.toLocaleString("en-US");
+
+      let generation = 0;
+      let db = null;
+      let current = null; // the selected object
+      let view = "rows"; // or "schema"
+      let offset = 0;
+      let found = null; // { query, hits, scanned, complete } while a search is shown
+      let stopSearch = null;
+      const counts = new Map(); // object -> text
+
+      function setMessage(text) {
+        $("msg").textContent = text;
+        $("msg").hidden = !text;
+        $("grid").hidden = !!text;
+      }
+      function showNote(text) {
+        $("note").textContent = text ?? "";
+        $("note").hidden = !text;
+      }
+      function reset() {
+        db = null;
+        current = null;
+        found = null;
+        counts.clear();
+        $("side").hidden = true;
+        $("head").hidden = true;
+        $("info").hidden = true;
+        showNote("");
+      }
+
+      // Folio allows a plugin a limited number of reads per 10 seconds: wait and retry.
+      async function read(path, offset, length) {
+        for (let attempt = 0; ; attempt++) {
+          try {
+            return await call("readBytes", { path, offset, length });
+          } catch (e) {
+            if (attempt >= 12 || !/too many reads/i.test(e.message)) throw e;
+            await new Promise((done) => setTimeout(done, 1000));
+          }
+        }
+      }
+
+      async function open(path) {
+        const mine = ++generation;
+        stopSearch?.();
+        reset();
+        view = "rows";
+        offset = 0;
+        setMessage("Reading the database…");
+        try {
+          const head = await read(path, 0, 100);
+          const size = head.size;
+          const reader = async (at, length) =>
+            at === 0 && length === 100 ? head.data : (await read(path, at, length)).data;
+          const opened = await Sqlite.open(reader, size);
+          if (mine !== generation) return;
+          db = opened;
+          start();
+        } catch (e) {
+          if (mine !== generation) return;
+          reset();
+          if (e && e.code === "not-sqlite") {
+            setMessage(
+              "This file is not a SQLite database, or it is encrypted. Use Show normally, below, to see it another way.",
+            );
+          } else if (e && e.code === "corrupt") {
+            setMessage(`${e.message} Use Show normally, below, to see it another way.`);
+          } else {
+            setMessage(`Could not read this database: ${e && e.message ? e.message : e}`);
+          }
+        }
+      }
+
+      function start() {
+        const tables = db.objects.filter((o) => o.type === "table").length;
+        $("info").textContent =
+          `SQLite database · ${fmt(db.size)} · ${num(db.pageCount)} pages of ${num(db.pageSize)} bytes · ${db.encoding} · ${num(tables)} table${tables === 1 ? "" : "s"} · read only`;
+        $("info").hidden = false;
+        showNote(
+          db.wal
+            ? "This database keeps changes in a write-ahead log (the -wal file). Changes not yet saved into the database file are not shown."
+            : db.truncatedSchema
+              ? "Only the first part of a very long list of objects is shown."
+              : "",
+        );
+        buildSide();
+        const first =
+          db.objects.find((o) => Sqlite.hasRows(o) && !o.internal) ||
+          db.objects.find((o) => o.type === "table") ||
+          db.objects[0];
+        if (!first) {
+          $("head").hidden = true;
+          setMessage("This database holds no tables.");
+          return;
+        }
+        select(first);
+        countAll(generation);
+      }
+
+      const GROUPS = [
+        ["table", "Tables"],
+        ["view", "Views"],
+        ["index", "Indexes"],
+        ["trigger", "Triggers"],
+      ];
+      function buildSide() {
+        const side = $("side");
+        side.replaceChildren();
+        for (const [type, title] of GROUPS) {
+          const list = db.objects.filter((o) => o.type === type);
+          if (!list.length) continue;
+          const h = document.createElement("h2");
+          h.textContent = `${title} (${list.length})`;
+          side.append(h);
+          for (const o of list) {
+            const b = document.createElement("button");
+            b.type = "button";
+            const n = document.createElement("span");
+            n.className = "n";
+            n.textContent = o.name;
+            n.title = o.name;
+            const c = document.createElement("span");
+            c.className = "c";
+            b.append(n, c);
+            b.onclick = () => select(o);
+            o.button = b;
+            o.badge = c;
+            side.append(b);
+          }
+        }
+        side.hidden = false;
+      }
+
+      async function countAll(mine) {
+        for (const o of db.objects.filter(Sqlite.hasRows)) {
+          if (mine !== generation) return;
+          try {
+            const cur = Sqlite.rowsOf(db, o);
+            await cur.fill(Infinity, COUNT_STEPS);
+            if (mine !== generation) return;
+            setCount(o);
+          } catch {
+            if (o.badge) o.badge.textContent = "!";
+          }
+        }
+      }
+      function setCount(o) {
+        const k = Sqlite.rowsOf(db, o).known();
+        o.badge.textContent = `${num(k.count)}${k.exact ? "" : "+"}`;
+        if (o === current) updateRange();
+      }
+
+      function select(o) {
+        stopSearch?.();
+        for (const x of db.objects)
+          x.button?.setAttribute("aria-current", x === o ? "true" : "false");
+        current = o;
+        offset = 0;
+        found = null;
+        $("q").value = "";
+        view = Sqlite.hasRows(o) ? "rows" : "schema";
+        $("head").hidden = false;
+        $("title").textContent = o.name;
+        render();
+      }
+
+      function setView(v) {
+        view = v;
+        render();
+      }
+      $("v-rows").onclick = () => Sqlite.hasRows(current) && setView("rows");
+      $("v-schema").onclick = () => setView("schema");
+
+      function syncControls() {
+        const rows = Sqlite.hasRows(current);
+        $("v-rows").disabled = !rows;
+        $("v-rows").setAttribute("aria-pressed", String(view === "rows"));
+        $("v-schema").setAttribute("aria-pressed", String(view === "schema"));
+        $("tools").style.display = view === "rows" && rows ? "contents" : "none";
+      }
+
+      let token = 0;
+      async function render() {
+        const mine = ++token;
+        syncControls();
+        const o = current;
+        if (view === "schema" || !Sqlite.hasRows(o)) return renderSchema(o);
+        setMessage("");
+        try {
+          if (found)
+            return drawRows(
+              o,
+              found.hits.slice(offset, offset + PAGE).map((h) => h.row),
+              found.hits.length,
+              found.complete,
+            );
+          const cur = Sqlite.rowsOf(db, o);
+          const rows = await cur.rows(offset, PAGE);
+          if (mine !== token) return;
+          drawRows(o, rows, null);
+        } catch (e) {
+          if (mine !== token) return;
+          setMessage(`Could not read these rows: ${e && e.message ? e.message : e}`);
+        }
+      }
+
+      function renderSchema(o) {
+        const g = $("grid");
+        g.replaceChildren();
+        setMessage("");
+        const kind = { table: "Table", view: "View", index: "Index", trigger: "Trigger" }[o.type];
+        const d = document.createElement("p");
+        d.className = "def";
+        const parts = [kind];
+        if (o.type !== "table" && o.table !== o.name) parts.push(`on ${o.table}`);
+        if (o.virtual)
+          parts.push("virtual: its rows are made by a module and are not stored in the file");
+        else if (o.type === "view") parts.push("a view is a saved query, so it is not run here");
+        else if (o.type === "trigger") parts.push("run by the database, not here");
+        else if (o.type === "index") parts.push("sorted copies of columns, with no rows to show");
+        if (o.withoutRowId) parts.push("WITHOUT ROWID");
+        if (o.internal) parts.push("kept by SQLite itself");
+        d.textContent = parts.join(" · ");
+        g.append(d);
+        if (o.type === "table" && o.columns.length) {
+          const t = document.createElement("table");
+          const head = t.createTHead().insertRow();
+          for (const h of ["Column", "Type", "Key"]) {
+            const th = document.createElement("th");
+            th.textContent = h;
+            head.append(th);
+          }
+          const body = t.createTBody();
+          for (const c of o.columns) {
+            const r = body.insertRow();
+            r.insertCell().textContent = c.name;
+            r.insertCell().textContent = c.type;
+            r.insertCell().textContent = c.ipk ? "rowid" : c.virtual ? "generated" : "";
+          }
+          g.append(t);
+        }
+        const pre = document.createElement("pre");
+        pre.className = "sql";
+        pre.textContent = o.sql || "(SQLite made this one itself and keeps no SQL for it)";
+        g.append(pre);
+        $("range").textContent = "";
+      }
+
+      function drawRows(o, rows, total, complete = true) {
+        const lay = Sqlite.layout(o);
+        const fitted = rows.map((r) => lay.fit(r));
+        const width = Math.max(lay.names ? lay.names.length : 0, ...fitted.map((r) => r.length));
+        const names = [];
+        for (let i = 0; i < width; i++)
+          names.push(lay.names && lay.names[i] !== undefined ? lay.names[i] : `column ${i + 1}`);
+        const g = $("grid");
+        g.replaceChildren();
+        if (!rows.length) {
+          const msg = found
+            ? found.complete
+              ? "No row has that text."
+              : `No row in the first ${num(found.scanned)} has that text.`
+            : offset > 0
+              ? "No more rows."
+              : "This table has no rows.";
+          const p = document.createElement("p");
+          p.className = "msg";
+          p.textContent = msg;
+          g.append(p);
+          if (!found || !found.hits.length) {
+            // Still show the column names of an empty table.
+            if (names.length && !found) g.append(columnsOnly(names, lay, o));
+          }
+          updateRange(rows.length);
+          return;
+        }
+        const t = document.createElement("table");
+        const head = t.createTHead().insertRow();
+        names.forEach((n, i) => {
+          const th = document.createElement("th");
+          th.scope = "col";
+          th.textContent = n;
+          const col = o.columns.find((c) => c.name === n);
+          if (col && col.type) {
+            const ty = document.createElement("span");
+            ty.className = "t";
+            ty.textContent = col.type;
+            th.append(ty);
+          }
+          head.append(th);
+        });
+        const body = t.createTBody();
+        const hasRowidColumn = !o.withoutRowId && lay.names && lay.names.length > o.columns.length;
+        fitted.forEach((vals) => {
+          const r = body.insertRow();
+          for (let i = 0; i < width; i++) {
+            const c = r.insertCell();
+            const v = i < vals.length ? vals[i] : null;
+            if (hasRowidColumn && i === 0) c.className = "rowid";
+            fill(c, v);
+          }
+        });
+        g.append(t);
+        updateRange(rows.length);
+        $("main").scrollTop = 0;
+      }
+
+      function columnsOnly(names) {
+        const t = document.createElement("table");
+        const head = t.createTHead().insertRow();
+        for (const n of names) {
+          const th = document.createElement("th");
+          th.textContent = n;
+          head.append(th);
+        }
+        return t;
+      }
+
+      function fill(cell, v) {
+        if (v === null) {
+          cell.className = "null";
+          cell.textContent = "NULL";
+        } else if (typeof v === "number") {
+          cell.className = "num";
+          cell.textContent = String(v);
+        } else if (typeof v === "string") {
+          cell.textContent = v;
+          cell.title = v.length > 300 ? `${v.slice(0, 300)}…` : v;
+        } else if (v.blob !== undefined) {
+          cell.className = "blob";
+          cell.textContent = `BLOB ${fmt(v.blob)}`;
+          if (v.hex) cell.title = v.blob > 16 ? `${v.hex} …` : v.hex;
+        } else {
+          cell.className = "null";
+          cell.textContent = "…";
+          cell.title = "Too far into a large row to load";
+        }
+      }
+
+      function updateRange(shown) {
+        const o = current;
+        if (!o || !Sqlite.hasRows(o)) return;
+        let text;
+        let more;
+        if (found) {
+          const n = found.hits.length;
+          text = n
+            ? `${num(offset + 1)}–${num(Math.min(offset + PAGE, n))} of ${num(n)} match${n === 1 ? "" : "es"}${found.complete ? "" : "+"}`
+            : "0 matches";
+          more = offset + PAGE < n;
+        } else {
+          const k = Sqlite.rowsOf(db, o).known();
+          const shownCount = shown ?? Math.min(PAGE, Math.max(0, k.count - offset));
+          text = shownCount
+            ? `${num(offset + 1)}–${num(offset + shownCount)} of ${num(k.count)}${k.exact ? "" : "+"}`
+            : k.exact
+              ? "0 rows"
+              : "";
+          more = !k.exact || offset + PAGE < k.count;
+          if (shown !== undefined && shown < PAGE && k.exact) more = false;
+        }
+        $("range").textContent = text;
+        $("prev").disabled = offset <= 0;
+        $("next").disabled = !more;
+      }
+
+      $("prev").onclick = () => {
+        offset = Math.max(0, offset - PAGE);
+        render();
+      };
+      $("next").onclick = () => {
+        offset += PAGE;
+        render();
+      };
+
+      // ---- Search ----
+      let timer = 0;
+      $("q").addEventListener("input", () => {
+        clearTimeout(timer);
+        timer = setTimeout(runSearch, 300);
+      });
+      $("q").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          clearTimeout(timer);
+          runSearch();
+        } else if (e.key === "Escape" && $("q").value) {
+          e.stopPropagation();
+          $("q").value = "";
+          runSearch();
+        }
+      });
+      $("stop").onclick = () => stopSearch?.();
+
+      async function runSearch() {
+        stopSearch?.();
+        const query = $("q").value.trim();
+        const o = current;
+        offset = 0;
+        if (!query) {
+          found = null;
+          return render();
+        }
+        let stopped = false;
+        const mineStop = () => {
+          stopped = true;
+        };
+        stopSearch = mineStop;
+        const mine = generation;
+        $("stop").hidden = false;
+        $("range").textContent = "Searching…";
+        try {
+          const result = await Sqlite.search(db, Sqlite.rowsOf(db, o), query, {
+            stop: () => stopped,
+            progress: (n) => {
+              if (!stopped) $("range").textContent = `Searching… ${num(n)} rows`;
+            },
+          });
+          if (mine !== generation || o !== current || $("q").value.trim() !== query) return;
+          found = { query, ...result };
+          if (stopped) found.complete = false;
+          $("stop").hidden = true;
+          stopSearch = null;
+          render();
+        } catch (e) {
+          if (mine === generation)
+            setMessage(`Could not search: ${e && e.message ? e.message : e}`);
+        } finally {
+          if (mine === generation && (stopSearch === mineStop || stopSearch === null)) {
+            $("stop").hidden = true;
+          }
+        }
+      }
+
+      document.addEventListener("keydown", (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.target === document.body) $("main").focus();
+      });
+
+      parent.postMessage({ folio: 1, event: "ready" }, "*");
+    </script>
+  </body>
+</html>
