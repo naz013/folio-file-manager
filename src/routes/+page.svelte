@@ -134,6 +134,7 @@
   import ContextMenu, { type MenuItem } from "$lib/components/ContextMenu.svelte";
   import QuickLook from "$lib/components/QuickLook.svelte";
   import TagsView from "$lib/components/TagsView.svelte";
+  import TagStoreWarning from "$lib/components/TagStoreWarning.svelte";
   import PluginsView from "$lib/components/PluginsView.svelte";
   import AboutDialog from "$lib/components/AboutDialog.svelte";
   import ShortcutsDialog from "$lib/components/ShortcutsDialog.svelte";
@@ -3356,6 +3357,7 @@
       panesOpen={showSide}
       onpanes={togglePanes}
     />
+    <TagStoreWarning />
     {#if !noFolder && (chipTags.length || tagFilter.length)}
       <TagChips
         tags={chipTags}

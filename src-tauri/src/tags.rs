@@ -49,6 +49,26 @@ pub struct Toggled {
 
 pub struct Tags {
     conn: Mutex<Connection>,
+    /// Why this index is only in memory, if the one on disk can't be used.
+    unsaved: Option<String>,
+}
+
+/// Drops a `native_base` made by a pre-release build, which lacks columns. `IF NOT EXISTS`
+/// would leave it as it is and the index on `dir` would then fail the whole open. Nothing is
+/// lost: without a base the next sync keeps what either side has.
+fn drop_outdated_native_base(conn: &Connection) -> rusqlite::Result<()> {
+    let columns: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('native_base')")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let outdated = !columns.is_empty()
+        && ["norm", "dir"]
+            .iter()
+            .any(|needed| !columns.iter().any(|c| c == needed));
+    if outdated {
+        conn.execute_batch("DROP TABLE native_base;")?;
+    }
+    Ok(())
 }
 
 /// What a tags file says its format is.
@@ -202,6 +222,30 @@ pub(crate) fn key(path: &Path) -> String {
 }
 
 impl Tags {
+    /// Opens the index at `file`. Tags are not worth stopping for, so without a usable file
+    /// the index is kept in memory, and [`unsaved`](Self::unsaved) says why.
+    ///
+    /// # Panics
+    /// If not even an in-memory index opens.
+    pub fn open_or_memory(file: Option<&Path>) -> Self {
+        let why = match file.map(|f| Self::open(Some(f))) {
+            Some(Ok(tags)) => return tags,
+            // The message alone: the full error quotes the SQL.
+            Some(Err(rusqlite::Error::SqlInputError { msg, .. })) => msg,
+            Some(Err(e)) => e.to_string(),
+            None => "the app data folder can't be found".to_owned(),
+        };
+        eprintln!("the tag index can't be opened ({why}); tags won't be kept");
+        let mut tags = Self::open(None).expect("an in-memory index opens");
+        tags.unsaved = Some(why);
+        tags
+    }
+
+    /// Why changes to tags will be lost when Folio closes, if they will.
+    pub fn unsaved(&self) -> Option<&str> {
+        self.unsaved.as_deref()
+    }
+
     /// Opens the index at `file`, or an in-memory one.
     pub fn open(file: Option<&Path>) -> rusqlite::Result<Self> {
         let conn = match file {
@@ -214,6 +258,7 @@ impl Tags {
             None => Connection::open_in_memory()?,
         };
         conn.busy_timeout(Duration::from_secs(5))?;
+        drop_outdated_native_base(&conn)?;
         conn.execute_batch(
             "PRAGMA foreign_keys = ON;
              CREATE TABLE IF NOT EXISTS tags (
@@ -257,6 +302,7 @@ impl Tags {
         }
         Ok(Self {
             conn: Mutex::new(conn),
+            unsaved: None,
         })
     }
 
@@ -743,6 +789,56 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, "x").unwrap();
         path.to_path_buf()
+    }
+
+    #[test]
+    fn an_index_with_an_outdated_sync_table_opens_and_keeps_its_tags() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("docs");
+        fs::create_dir_all(&folder).unwrap();
+        let db = dir.path().join("tags.sqlite");
+        let first = Tags::open(Some(&db)).unwrap();
+        first.toggle(std::slice::from_ref(&folder), 1).unwrap();
+        // The table as a pre-release build left it, with a row in it.
+        first
+            .conn()
+            .execute_batch(
+                "DROP TABLE native_base;
+                 CREATE TABLE native_base (identity TEXT PRIMARY KEY, names TEXT NOT NULL);
+                 INSERT INTO native_base VALUES ('1-1', '[]');",
+            )
+            .unwrap();
+        drop(first);
+
+        let again = Tags::open_or_memory(Some(&db));
+        assert_eq!(again.unsaved(), None);
+        assert_eq!(again.in_dir(dir.path()), [("docs".to_owned(), vec![1])]);
+        again
+            .conn()
+            .prepare("SELECT identity, names, norm, dir FROM native_base")
+            .unwrap();
+    }
+
+    #[test]
+    fn an_index_that_cannot_be_opened_says_that_tags_are_not_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("tags.sqlite");
+        fs::write(
+            &db,
+            "this is not a database, and is long enough to be read as one",
+        )
+        .unwrap();
+        let tags = Tags::open_or_memory(Some(&db));
+        assert!(
+            tags.unsaved()
+                .is_some_and(|why| why.contains("not a database"))
+        );
+        assert_eq!(
+            tags.list().len(),
+            7,
+            "tagging still works until Folio closes"
+        );
+        assert!(Tags::open_or_memory(None).unsaved().is_some());
     }
 
     #[test]

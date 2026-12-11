@@ -81,7 +81,7 @@ fn manage_tags(app: &tauri::App) {
         .app_data_dir()
         .ok()
         .map(|d| d.join("tags.sqlite"));
-    app.manage(open_tags(file.as_deref()));
+    app.manage(tags::Tags::open_or_memory(file.as_deref()));
 }
 
 /// Opens the tag index, clipboard shelf, size cache, and saved workspaces, which live beside
@@ -139,14 +139,6 @@ fn manage_workspaces(app: &tauri::App) {
         workspaces::Workspaces::open(None).expect("an in-memory workspace store opens")
     });
     app.manage(workspaces);
-}
-
-/// Tags are not worth stopping for: without an index they just aren't kept.
-fn open_tags(file: Option<&std::path::Path>) -> tags::Tags {
-    tags::Tags::open(file).unwrap_or_else(|e| {
-        eprintln!("the tag index can't be opened ({e}); tags won't be kept");
-        tags::Tags::open(None).expect("an in-memory index opens")
-    })
 }
 
 /// The custom URL schemes the webview loads files through.
@@ -332,6 +324,7 @@ pub fn run() {
             commands::modifier_keys,
             commands::preview_allow,
             commands::tag_list,
+            commands::tag_store_error,
             commands::tag_create,
             commands::tag_delete,
             commands::tag_rename,

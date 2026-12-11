@@ -1081,6 +1081,12 @@ pub fn tag_list(tags: tauri::State<'_, Tags>) -> Vec<Tag> {
     tags.list()
 }
 
+/// Why tags won't be saved, if the index on disk can't be used.
+#[tauri::command]
+pub fn tag_store_error(tags: tauri::State<'_, Tags>) -> Option<String> {
+    tags.unsaved().map(str::to_owned)
+}
+
 #[tauri::command]
 pub fn tag_create(
     tags: tauri::State<'_, Tags>,

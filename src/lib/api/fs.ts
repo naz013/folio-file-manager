@@ -463,6 +463,8 @@ export interface Tag {
   items: number;
 }
 export const tagList = () => invoke<Tag[]>("tag_list");
+/** Why tags won't be saved, if the tag database can't be used. */
+export const tagStoreError = () => invoke<string | null>("tag_store_error");
 export const tagCreate = (name: string, color: string | null) =>
   invoke<Tag>("tag_create", { name, color });
 export const tagDelete = (id: number) => invoke<void>("tag_delete", { id });
