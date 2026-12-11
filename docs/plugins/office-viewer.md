@@ -36,4 +36,4 @@ Source: [`src-tauri/resources/plugins/office-viewer/`](../../src-tauri/resources
 
 ![Office viewer page art](../../src-tauri/resources/plugins/office-viewer/thumb.svg)
 
-The page art is [`thumb.svg`](../../src-tauri/resources/plugins/office-viewer/thumb.svg) (56 × 72, colour `#2b6cb0`); Folio draws the extension badge over it. It follows the other plugin thumbnails (same page outline and fold); it has not been added to the Penpot library yet.
+The page art is [`thumb.svg`](../../src-tauri/resources/plugins/office-viewer/thumb.svg) (56 × 72, colour `#2b6cb0`); Folio draws the extension badge over it. It was designed in Penpot, in Design System > Components > Thumbnails, in the row "Plugin thumbnails · bundled".
