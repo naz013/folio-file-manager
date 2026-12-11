@@ -1,4 +1,4 @@
-//! What is inside a zip or tar archive, for Quick Look: names, sizes and dates, read from the
+//! What is inside a zip, tar or 7z archive, for Quick Look: names, sizes and dates, read from the
 //! archive's own index without unpacking anything. Nothing is extracted or written here.
 //!
 //! A zip's index keeps one entry per name, so a hostile zip that repeats a name shows it once (the
@@ -15,7 +15,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use flate2::read::GzDecoder;
+use lzma_rust2::XzReader;
 use serde::Serialize;
+use sevenz_rust2::{Archive as SevenArchive, Error as SevenError, Password};
 use zip::ZipArchive;
 
 use crate::civil::civil_from_days;
@@ -25,6 +27,10 @@ use crate::platform::clock;
 pub const MAX_ENTRIES: usize = 20_000;
 /// The most of a compressed tar that is decompressed while looking: past this the list stops.
 const MAX_SCAN: u64 = 512 << 20;
+/// Memory an xz decoder may ask for while listing, in KiB.
+const XZ_MEMORY_KB: u32 = 96 << 10;
+/// Memory a 7z header may use while listing, in KiB.
+const SEVEN_MEMORY_KB: usize = 64 << 10;
 /// The longest name kept, in characters.
 const NAME_LIMIT: usize = 1024;
 /// How long a tar is read for: a little under the time Quick Look waits for the answer.
@@ -61,7 +67,7 @@ pub enum Status {
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Listing {
-    /// `zip`, `tar` or `tar.gz`; empty if not recognised.
+    /// `zip`, `tar`, `tar.gz`, `tar.xz` or `7z`; empty if not recognised.
     pub format: &'static str,
     pub status: Status,
     /// What to tell the person when the status is not `Ok`.
@@ -138,6 +144,8 @@ enum Kind {
     Zip,
     Tar,
     TarGz,
+    TarXz,
+    SevenZ,
 }
 
 impl Kind {
@@ -146,6 +154,8 @@ impl Kind {
             Self::Zip => "zip",
             Self::Tar => "tar",
             Self::TarGz => "tar.gz",
+            Self::TarXz => "tar.xz",
+            Self::SevenZ => "7z",
         }
     }
 }
@@ -159,6 +169,12 @@ fn kind_of(head: &[u8], name: &str) -> Option<Kind> {
     if head.starts_with(&[0x1F, 0x8B]) {
         return Some(Kind::TarGz);
     }
+    if head.starts_with(&[0xFD, b'7', b'z', b'X', b'Z', 0]) {
+        return Some(Kind::TarXz);
+    }
+    if head.starts_with(b"7z\xBC\xAF\x27\x1C") {
+        return Some(Kind::SevenZ);
+    }
     if head.len() >= 262 && &head[257..262] == b"ustar" {
         return Some(Kind::Tar);
     }
@@ -170,6 +186,10 @@ fn kind_of(head: &[u8], name: &str) -> Option<Kind> {
         Some(Kind::Zip)
     } else if ends(".tar.gz") || ends(".tgz") {
         Some(Kind::TarGz)
+    } else if ends(".tar.xz") || ends(".txz") {
+        Some(Kind::TarXz)
+    } else if ends(".7z") {
+        Some(Kind::SevenZ)
     } else if ends(".tar") {
         Some(Kind::Tar)
     } else {
@@ -194,7 +214,7 @@ pub fn list(path: &Path) -> io::Result<Listing> {
         return Ok(Listing::failed(
             "",
             Status::Unsupported,
-            "Folio lists the contents of zip and tar archives only",
+            "Folio lists the contents of zip, tar and 7z archives only",
         ));
     };
     let file = File::open(path)?;
@@ -207,6 +227,17 @@ pub fn list(path: &Path) -> io::Result<Listing> {
             MAX_SCAN,
             SCAN_TIME,
         ),
+        Kind::TarXz => list_tar(
+            BufReader::new(XzReader::new_mem_limit(
+                BufReader::new(file),
+                true,
+                XZ_MEMORY_KB,
+            )),
+            kind,
+            MAX_SCAN,
+            SCAN_TIME,
+        ),
+        Kind::SevenZ => list_seven(file),
     })
 }
 
@@ -314,6 +345,73 @@ fn list_zip(mut file: File) -> Listing {
         message,
         total: Some(total as u64),
         truncated: total > entries.len() && !broken,
+        entries,
+    }
+}
+
+/// A 7z's index is in its header, so listing reads no file content.
+fn list_seven(mut file: File) -> Listing {
+    let label = Kind::SevenZ.label();
+    let archive = match SevenArchive::read_with_memory_limit(
+        &mut file,
+        &Password::empty(),
+        SEVEN_MEMORY_KB,
+    ) {
+        Ok(archive) => archive,
+        // The names themselves are encrypted: nothing can be listed.
+        Err(SevenError::PasswordRequired | SevenError::MaybeBadPassword(_)) => {
+            return Listing::failed(
+                label,
+                Status::Encrypted,
+                "This archive is password protected, so its contents can't be listed",
+            );
+        }
+        Err(_) => {
+            return Listing::failed(
+                label,
+                Status::Damaged,
+                "This 7z is damaged or too large to list, so its contents can't be listed",
+            );
+        }
+    };
+    let total = archive.files.len();
+    let mut encrypted = false;
+    let entries: Vec<Entry> = archive
+        .files
+        .iter()
+        .enumerate()
+        .take(MAX_ENTRIES)
+        .map(|(i, f)| {
+            let locked = !f.is_directory() && archive.is_file_encrypted(i);
+            encrypted |= locked;
+            Entry {
+                path: display_name(f.name().trim_end_matches('/')),
+                is_dir: f.is_directory(),
+                size: f.size(),
+                modified: f
+                    .has_last_modified_date
+                    .then(|| crate::ops::archive::nt_system_time(f.last_modified_date()))
+                    .flatten()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .and_then(|d| unix_text(d.as_secs())),
+                encrypted: locked,
+            }
+        })
+        .collect();
+    let (status, message) = if encrypted {
+        (
+            Status::Encrypted,
+            Some("Some files are password protected: their names are listed, but Folio can't open them".to_owned()),
+        )
+    } else {
+        (Status::Ok, None)
+    };
+    Listing {
+        format: label,
+        status,
+        message,
+        total: Some(total as u64),
+        truncated: total > entries.len(),
         entries,
     }
 }
@@ -651,8 +749,8 @@ mod tests {
     #[test]
     fn another_kind_of_file_is_not_listed() {
         let dir = tempfile::tempdir().unwrap();
-        let p = dir.path().join("a.7z");
-        std::fs::write(&p, b"7z\xBC\xAF\x27\x1C and the rest").unwrap();
+        let p = dir.path().join("a.rar");
+        std::fs::write(&p, b"Rar!\x1A\x07\x00 and the rest").unwrap();
         let l = list(&p).unwrap();
         assert_eq!(l.status, Status::Unsupported);
         assert_eq!(l.entries, []);
@@ -736,5 +834,85 @@ mod tests {
         assert_eq!((l.status, l.truncated), (Status::Ok, false));
         assert_eq!(paths(&l), ["a.bin", "b.txt"]);
         assert_eq!(l.entries[0].size, 2 << 20);
+    }
+
+    #[test]
+    fn a_tar_xz_and_a_7z_are_listed_by_their_signature_whatever_they_are_called() {
+        use crate::ops::archive::fixtures::{Fmt, Item, make};
+        let dir = tempfile::tempdir().unwrap();
+        let items = [
+            Item::Dir("docs"),
+            Item::File("docs/a.txt", b"hello"),
+            Item::File("b.bin", &[1u8; 300]),
+        ];
+        for (fmt, label, name) in [
+            (Fmt::TarXz, "tar.xz", "x.tar.xz"),
+            (Fmt::TarXz, "tar.xz", "renamed.dat"),
+            (Fmt::SevenZ, "7z", "x.7z"),
+            (Fmt::SevenZ, "7z", "renamed.dat"),
+        ] {
+            let p = dir.path().join(name);
+            make(fmt, &p, &items);
+            let l = list(&p).unwrap();
+            assert_eq!(
+                (l.format, l.status, l.truncated),
+                (label, Status::Ok, false),
+                "{name}"
+            );
+            assert_eq!(l.total, Some(3), "{name}");
+            let mut got = paths(&l);
+            got.sort_unstable();
+            assert_eq!(got, ["b.bin", "docs", "docs/a.txt"], "{name}");
+            let a = l.entries.iter().find(|e| e.path == "docs/a.txt").unwrap();
+            assert_eq!(a.size, 5, "{name}");
+            assert!(!a.is_dir, "{name}");
+            if label == "tar.xz" {
+                assert!(a.modified.is_some(), "{name}");
+            }
+            assert!(
+                l.entries.iter().any(|e| e.path == "docs" && e.is_dir),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn names_in_a_tar_xz_and_a_7z_cannot_hide_characters() {
+        use crate::ops::archive::fixtures::{Fmt, Item, make};
+        let dir = tempfile::tempdir().unwrap();
+        for (fmt, name) in [(Fmt::TarXz, "e.tar.xz"), (Fmt::SevenZ, "e.7z")] {
+            let p = dir.path().join(name);
+            make(fmt, &p, &[Item::File("doc\u{202E}fdp.exe", b"y")]);
+            let l = list(&p).unwrap();
+            assert_eq!(
+                l.entries[0].path, "doc\u{2039}U+202E\u{203A}fdp.exe",
+                "{name}"
+            );
+        }
+        // Listing writes nothing.
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_cut_off_tar_xz_or_7z_says_it_is_damaged() {
+        use crate::ops::archive::fixtures::{Fmt, Item, make};
+        let dir = tempfile::tempdir().unwrap();
+        for (fmt, ext) in [(Fmt::TarXz, "tar.xz"), (Fmt::SevenZ, "7z")] {
+            let whole = dir.path().join(format!("w.{ext}"));
+            let noisy: Vec<u8> = (0..20_000u32)
+                .map(|n| (n.wrapping_mul(2_654_435_761) >> 24) as u8)
+                .collect();
+            make(
+                fmt,
+                &whole,
+                &[Item::File("a.bin", &noisy), Item::File("b.bin", &noisy)],
+            );
+            let bytes = std::fs::read(&whole).unwrap();
+            let cut = dir.path().join(format!("cut.{ext}"));
+            std::fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
+            let l = list(&cut).unwrap();
+            assert_eq!(l.status, Status::Damaged, "{ext}");
+            assert!(l.message.is_some(), "{ext}");
+        }
     }
 }

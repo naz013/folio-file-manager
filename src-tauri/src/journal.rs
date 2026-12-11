@@ -1475,6 +1475,37 @@ mod tests {
     }
 
     #[test]
+    fn an_unpacked_archive_of_every_format_is_undone_by_removing_only_its_folder() {
+        use crate::ops::archive::{
+            extract,
+            fixtures::{ALL, Item, make},
+        };
+        for fmt in ALL {
+            let t = tmp();
+            let archive = t.path().join(format!("pack.{}", fmt.ext()));
+            make(fmt, &archive, &[Item::File("a.txt", b"alpha")]);
+            let made = extract(&archive).unwrap().path;
+            let step = Step::made_from(made.clone(), vec![archive.clone()]);
+            let trashed = std::cell::RefCell::new(Vec::new());
+            let fake = |p: &Path| {
+                trashed.borrow_mut().push(p.to_path_buf());
+                Ok(())
+            };
+            undo_step(&step, &fake).unwrap_or_else(|e| panic!("{fmt:?}: {e}"));
+            assert_eq!(*trashed.borrow(), std::slice::from_ref(&made), "{fmt:?}");
+            assert!(archive.exists(), "{fmt:?}: the archive is never touched");
+
+            // Edited since, or the archive gone: refused, and nothing is removed.
+            std::fs::write(made.join("a.txt"), "edited later, and longer").unwrap();
+            assert!(undo_step(&step, &fake).is_err(), "{fmt:?}");
+            let step = Step::made_from(made.clone(), vec![archive.clone()]);
+            std::fs::remove_file(&archive).unwrap();
+            assert!(undo_step(&step, &fake).is_err(), "{fmt:?}");
+            assert_eq!(trashed.borrow().len(), 1, "{fmt:?}");
+        }
+    }
+
+    #[test]
     fn an_entry_saved_before_made_steps_knew_their_sources_still_loads() {
         let old = r#"{"step":"made","path":"C:/x/Merged.pdf"}"#;
         let step: Step = serde_json::from_str(old).unwrap();

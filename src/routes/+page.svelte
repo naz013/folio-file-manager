@@ -998,7 +998,10 @@
     await refresh([done.path]);
   }
 
-  const isZip = (e: Entry) => !e.isDir && e.name.toLowerCase().endsWith(".zip");
+  const ARCHIVE_ENDINGS = [".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".7z"];
+  /** An archive Folio can unpack: zip, tar (plain, gzip or xz) or 7z. */
+  const isArchive = (e: Entry) =>
+    !e.isDir && ARCHIVE_ENDINGS.some((ending) => e.name.toLowerCase().endsWith(ending));
 
   /** Packs the selection into a zip next to it, in the background. */
   async function compressSelection() {
@@ -1006,9 +1009,9 @@
     if (picked.length && !noFolder) await run(() => zipCompress(picked.map((e) => e.path)));
   }
 
-  /** Unpacks each selected zip into a folder of its own, in the background. */
+  /** Unpacks each selected archive into a folder of its own, in the background. */
   async function extractSelection() {
-    for (const zip of selected().filter(isZip)) await run(() => zipExtract(zip.path));
+    for (const archive of selected().filter(isArchive)) await run(() => zipExtract(archive.path));
   }
 
   function open(entry: Entry) {
@@ -2594,7 +2597,7 @@
         ),
       ),
       ...action("Compress to ZIP", "", compressSelection, any && !noFolder),
-      ...action("Extract ZIP", "", extractSelection, selected().some(isZip)),
+      ...action("Extract archive", "", extractSelection, selected().some(isArchive)),
       ...action("Export tags to this folder", "", exportTags, !noFolder),
       ...action(
         "Import tags from the selected file",
@@ -2796,7 +2799,7 @@
         : []),
       { label: "Tags…", run: () => (tagsOpen = true) },
       ...(noFolder ? [] : [{ label: "Compress to ZIP", run: compressSelection }]),
-      ...(picked.some(isZip) ? [{ label: "Extract", run: extractSelection }] : []),
+      ...(picked.some(isArchive) ? [{ label: "Extract", run: extractSelection }] : []),
       ...(one && isTagsFile(one) ? [{ label: "Import tags", run: () => importTags(one) }] : []),
       ...(picked.some(isPdf)
         ? [{ label: "PDF tools…", run: () => openPdfTools(one ?? undefined) }]

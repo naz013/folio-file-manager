@@ -81,12 +81,22 @@ test("encrypted files mark the folders that hold them", () => {
   assert.equal(tree.find((n) => n.name === "b").encrypted, false);
 });
 
-test("zip, tar, tgz and tar.gz are listed by Quick Look; other archives are not", () => {
-  for (const name of ["a.zip", "A.ZIP", "b.tar", "c.tgz", "d.tar.gz", "e.TAR.GZ"]) {
+test("zip, tar, 7z and compressed tars are listed by Quick Look; other archives are not", () => {
+  for (const name of [
+    "a.zip",
+    "A.ZIP",
+    "b.tar",
+    "c.tgz",
+    "d.tar.gz",
+    "e.TAR.GZ",
+    "f.tar.xz",
+    "g.txz",
+    "h.7z",
+  ]) {
     assert.ok(listableArchive(name), name);
     assert.equal(previewKind(name, false), "archive", name);
   }
-  for (const name of ["a.7z", "b.rar", "c.gz", "d.zipx", "zip"])
+  for (const name of ["b.rar", "c.gz", "d.xz", "e.zipx", "zip"])
     assert.ok(!listableArchive(name), name);
   assert.equal(previewKind("folder.zip", true), "other");
 });

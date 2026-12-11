@@ -42,7 +42,7 @@
     | { kind: "plugin"; hit: PreviewHit }
     | { kind: "url"; media: "image" | "pdf" | "audio" | "video"; url: string }
     | { kind: "text"; text: string; truncated: boolean }
-    /** A zip or tar: the list of what is inside, drawn by `ArchiveView`. */
+    /** A zip, tar or 7z: the list of what is inside, drawn by `ArchiveView`. */
     | { kind: "archive" }
     /** `cloud`: the file is only in the cloud, and opening it would download it. */
     | { kind: "none"; why: string; cloud?: boolean };

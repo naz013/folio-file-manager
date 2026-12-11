@@ -2672,7 +2672,8 @@ pub fn zip_compress(
     Ok(queue.submit(window.label(), Kind::Edit, title, &lane, work))
 }
 
-/// Unpacks the zip at `path` into a new folder next to it, named after it. Entries that are
+/// Unpacks the archive at `path` (zip, tar, tar.gz, tar.xz or 7z) into a new folder next to it,
+/// named after it. Entries that are
 /// links or point outside the folder are left out. Undo moves the folder to the Recycle Bin.
 /// Returns the job id.
 #[tauri::command(async)]

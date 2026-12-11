@@ -9,7 +9,8 @@ const VIDEO = new Set(["mp4", "webm", "mov", "m4v", "ogv"]);
 export const editableImage = (name: string) => /\.(jpe?g|png|bmp)$/i.test(name);
 
 /** Archives Quick Look lists the contents of. */
-export const listableArchive = (name: string) => /\.(zip|tar|tgz|tar\.gz)$/i.test(name);
+export const listableArchive = (name: string) =>
+  /\.(zip|tar|tgz|tar\.gz|tar\.xz|txz|7z)$/i.test(name);
 
 export function previewKind(name: string, isDir: boolean): PreviewKind {
   if (isDir) return "other";
