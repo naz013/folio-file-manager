@@ -151,6 +151,15 @@
   import EmptyState from "$lib/components/EmptyState.svelte";
   import SearchBar from "$lib/components/SearchBar.svelte";
   import TagChips from "$lib/components/TagChips.svelte";
+  import QuickFilters from "$lib/components/QuickFilters.svelte";
+  import {
+    NO_QUICK_FILTER,
+    isQuickActive,
+    quickMatcher,
+    toggleKind,
+    type DateRange,
+    type QuickFilter,
+  } from "$lib/quickFilter";
   import ChecksumCopy from "$lib/components/ChecksumCopy.svelte";
   import Inspector from "$lib/components/Inspector.svelte";
   import Palette, { type PaletteItem } from "$lib/components/Palette.svelte";
@@ -511,6 +520,18 @@
 
   /** Ids of the tags the folder is filtered by: an item must have all of them. */
   let tagFilter = $state<number[]>([]);
+  /** The quick-filter chips (kind, date, size) and whether their bar is open. */
+  let quick = $state<QuickFilter>(NO_QUICK_FILTER);
+  let quickOpen = $state(false);
+  function resetQuick() {
+    quick = NO_QUICK_FILTER;
+    quickOpen = false;
+  }
+  function changeQuick(next: QuickFilter) {
+    quick = next;
+    selection.clear();
+    anchor = cursor = -1;
+  }
   /**
    * What the list shows instead of a folder, from many folders at once: the items with a tag,
    * or what a smart folder matches. Null when the list shows a folder.
@@ -554,12 +575,14 @@
   let sort = $derived<SortState>(tabs[active]?.sort ?? DEFAULT_SORT);
   /** Sizes of the folders shown, from the scan cache; empty where nothing was scanned. */
   let folderSizes = $state<Record<string, number>>({});
+  let quickMatch = $derived(quickMatcher(quick));
   let visible = $derived(
     sortEntries(
       entries.filter(
         (e) =>
           (settings.showHidden || !e.hidden) &&
-          tagFilter.every((id) => tagMap[e.path]?.includes(id)),
+          tagFilter.every((id) => tagMap[e.path]?.includes(id)) &&
+          quickMatch(e),
       ),
       sort,
       (p) => folderSizes[sizeKey(p)],
@@ -712,6 +735,7 @@
       path = target;
       resultView = null;
       tagFilter = [];
+      resetQuick();
       tagMap = {};
       if (tabs[active]) {
         tabs[active].path = target;
@@ -737,6 +761,7 @@
     path = target;
     resultView = null;
     tagFilter = [];
+    resetQuick();
     tagMap = tags;
     recordRecent(target);
     lastFolder = target;
@@ -2185,6 +2210,7 @@
     searchOpen = false;
     resultView = view;
     tagFilter = [];
+    resetQuick();
     entries = found.entries;
     tagMap = found.tags;
     selection.clear();
@@ -2567,6 +2593,12 @@
         visible.length > 0,
       ),
       ...action("Search this folder", hintFor("search"), openSearch, !place && !resultView),
+      ...action(
+        quickOpen ? "Hide quick filters" : "Quick filters (kind, date, size)",
+        "",
+        () => (quickOpen ? resetQuick() : (quickOpen = true)),
+        !place && !resultView && !search,
+      ),
       ...action("Undo", hintFor("undo"), () => stepHistory(false)),
       ...action("Redo", hintFor("redo"), () => stepHistory(true)),
       ...action("Back", hintFor("back"), goBack, back.length > 0 || !!resultView || !!search),
@@ -3316,6 +3348,16 @@
         {:else if !search.running}
           <EmptyState icon="search" text="Nothing matches this search." />
         {/if}
+      {:else if isQuickActive(quick) && entries.length}
+        <EmptyState
+          icon="folder"
+          text="Nothing here matches the quick filters."
+          action="Clear filters"
+          onaction={() => {
+            tagFilter = [];
+            changeQuick(NO_QUICK_FILTER);
+          }}
+        />
       {:else if tagFilter.length && entries.length}
         <EmptyState
           icon="tag"
@@ -3493,6 +3535,22 @@
         active={tagFilter}
         ontoggle={toggleFilter}
         onclear={() => (tagFilter = [])}
+      />
+    {/if}
+    {#if !noFolder && (quickOpen || isQuickActive(quick))}
+      <QuickFilters
+        filter={quick}
+        shown={visible.length}
+        total={entries.length}
+        anyActive={isQuickActive(quick) || tagFilter.length > 0}
+        ontoggleKind={(k) => changeQuick(toggleKind(quick, k))}
+        ondate={(r: DateRange) => changeQuick({ ...quick, date: quick.date === r ? null : r })}
+        onlarge={() => changeQuick({ ...quick, large: !quick.large })}
+        onclear={() => {
+          tagFilter = [];
+          changeQuick(NO_QUICK_FILTER);
+        }}
+        onclose={resetQuick}
       />
     {/if}
     {#if searchOpen && !place && !resultView}
