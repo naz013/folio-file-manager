@@ -110,6 +110,7 @@
   import { watchWindowFront } from "$lib/windowFront";
   import { formatSize } from "$lib/format";
   import { editableImage, previewKind } from "$lib/preview";
+  import { clipboardText, copiedMessage, type CopyKind } from "$lib/copyPath";
   import {
     DEFAULT_SORT,
     formatSort,
@@ -124,6 +125,7 @@
     forSystem,
     hintFor,
     matchShortcut,
+    onWindows,
     SHORTCUTS,
     type ScopeId,
   } from "$lib/shortcuts";
@@ -472,6 +474,11 @@
               label: "Move to the other pane",
               hint: "Shift+F5",
               run: () => sendToOther(paths, false, true),
+            },
+            {
+              label: "Copy path",
+              hint: hintFor("copyPath"),
+              run: () => copyAsText(sidePane?.selectedPaths() ?? paths, "path"),
             },
             "separator",
             {
@@ -2384,8 +2391,12 @@
     // What is in the folder shown.
     for (const e of entries) if (e.isDir) add(e.path);
 
-    const any = selected().length > 0;
-    const one = selected().length === 1;
+    const picked = selected();
+    const any = picked.length > 0;
+    const one = picked.length === 1;
+    // Read now: the palette's field takes the keyboard from the second pane once it opens.
+    const toCopy = activePaths(picked);
+    const anyToCopy = toCopy.length > 0;
     // The tiles show in the grid, and in the gallery where it falls back to one (a search).
     const gridOn = !place && (view === "grid" || (view === "gallery" && !!(resultView || search)));
     const action = (label: string, detail: string | undefined, run: () => void, when = true) =>
@@ -2397,6 +2408,9 @@
       ...action("Open in terminal", "", () => terminalIn(path), !noFolder),
       ...action("Copy", hintFor("copy"), copySelection, any),
       ...action("Cut", hintFor("cut"), cutSelection, any),
+      ...action("Copy path", hintFor("copyPath"), () => copyAsText(toCopy, "path"), anyToCopy),
+      ...action("Copy name", undefined, () => copyAsText(toCopy, "name"), anyToCopy),
+      ...action("Copy parent path", undefined, () => copyAsText(toCopy, "parent"), anyToCopy),
       ...action("Paste", hintFor("paste"), paste, !noFolder),
       ...action("Open the clipboard shelf", hintFor("shelf"), () => (shelfOpen = true)),
       ...action(
@@ -2692,6 +2706,11 @@
         : []),
       { label: "Cut", hint: hintFor("cut"), run: cutSelection },
       { label: "Copy", hint: hintFor("copy"), run: copySelection },
+      {
+        label: "Copy path",
+        hint: hintFor("copyPath"),
+        run: () => copyAsText(activePaths(), "path"),
+      },
       ...(one ? [{ label: "Rename", hint: "F2", run: () => (renaming = one.path) }] : []),
       ...(picked.length > 1
         ? [{ label: "Rename…", hint: "F2", run: () => (bulkOpen = true) }]
@@ -2813,6 +2832,22 @@
     shelfMark("cut");
   }
 
+  /** Puts the items' paths, names or parent folders on the system clipboard, as text. */
+  async function copyAsText(paths: string[], kind: CopyKind) {
+    if (!paths.length) return;
+    const text = clipboardText(paths, kind, onWindows());
+    try {
+      await navigator.clipboard.writeText(text);
+      notify(copiedMessage(text, kind));
+    } catch {
+      notify("Could not copy to the clipboard", true);
+    }
+  }
+
+  /** The selected items' paths, from whichever pane has the keyboard. */
+  const activePaths = (picked?: Entry[]) =>
+    sideActive ? (sidePane?.selectedPaths() ?? []) : (picked ?? selected()).map((e) => e.path);
+
   /** Esc clears the selection; the shelf keeps its items. */
   function clearSelectionAndClipboard() {
     selection.clear();
@@ -2896,6 +2931,7 @@
     selectAll: () => () => selectRange(0, visible.length - 1),
     copy: () => (selection.size ? copySelection : null),
     cut: () => (selection.size ? cutSelection : null),
+    copyPath: () => (selection.size ? () => copyAsText(activePaths(), "path") : null),
     paste: () => paste,
     hidden: () => () => updateSettings({ showHidden: !settings.showHidden }),
     move: (e) => {
@@ -3508,6 +3544,7 @@
             ondragout={dragOut}
             ontoother={(paths, copy) => sendToOther(paths, copy, true)}
             ontrash={trashPaneItems}
+            oncopypath={(paths) => copyAsText(paths, "path")}
             onmenu={sideMenu}
             onerror={(text) => notify(text, true)}
             onclose={togglePanes}

@@ -3,6 +3,7 @@
   import { SvelteSet } from "svelte/reactivity";
   import { listDir, openPath, parentOf, pathSegments, type Entry } from "$lib/api/fs";
   import { lastSegments, stepCursor } from "$lib/pane";
+  import { matchShortcut } from "$lib/shortcuts";
   import { sortEntries, type SortKey, type SortState } from "$lib/sort";
   import FileView from "./FileView.svelte";
   import Icon from "./Icon.svelte";
@@ -30,6 +31,7 @@
     ondragout,
     ontoother,
     ontrash,
+    oncopypath,
     onmenu,
     onerror,
     onclose,
@@ -55,6 +57,8 @@
     /** Copies or moves these items into the other pane's folder. */
     ontoother: (paths: string[], copy: boolean) => void;
     ontrash: (paths: string[]) => void;
+    /** Copies these items' paths to the clipboard, as text. */
+    oncopypath: (paths: string[]) => void;
     onmenu: (paths: string[], folder: string, e: MouseEvent | { x: number; y: number }) => void;
     onerror: (text: string) => void;
     onclose: () => void;
@@ -152,6 +156,11 @@
     return go(target);
   }
 
+  /** The selected items' paths, in the order the list shows them. */
+  export function selectedPaths(): string[] {
+    return selected().map((e) => e.path);
+  }
+
   /** Opens the item at `target` (a folder, or a file in its program); the context menu's Open. */
   export function openItem(target: string) {
     const entry = entries.find((e) => e.path === target);
@@ -247,6 +256,9 @@
     // Buttons in the header keep Enter, Backspace and the arrows for themselves.
     if (!inList) return;
     if (e.ctrlKey || e.metaKey) {
+      if (matchShortcut(e, "files")?.id === "copyPath" && selection.size) {
+        return act(() => oncopypath(selectedPaths()));
+      }
       if (e.key.toLowerCase() === "a" && !e.shiftKey) {
         return act(() => selectRange(0, visible.length - 1));
       }

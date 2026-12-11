@@ -83,7 +83,7 @@ test("tab shortcuts need Ctrl, except the help key", () => {
 
 test("file shortcuts tell Ctrl+Shift combinations apart", () => {
   assert.equal(idOf("Ctrl+c", ...FILES), "copy");
-  assert.equal(idOf("Ctrl+Shift+c", ...FILES), null, "left alone");
+  assert.equal(idOf("Ctrl+Shift+c", ...FILES), "copyPath");
   assert.equal(idOf("Ctrl+v", ...FILES), "paste");
   assert.equal(idOf("Ctrl+Shift+v", ...FILES), "shelf");
   assert.equal(idOf("Ctrl+Shift+n", ...FILES), "newFolder");
