@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <meta http-equiv="x-dns-prefetch-control" content="off" />
+    <title>SVG viewer</title>
+    <style>
+      :root {
+        --line: color-mix(in srgb, CanvasText 16%, transparent);
+        --dim: color-mix(in srgb, CanvasText 55%, transparent);
+        --soft: color-mix(in srgb, CanvasText 7%, transparent);
+        --hit: color-mix(in srgb, gold 45%, transparent);
+        --check-a: #ffffff;
+        --check-b: #d9d9e1;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        background: Canvas;
+        color: CanvasText;
+        font:
+          14px/1.5 system-ui,
+          sans-serif;
+      }
+      .bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--line);
+        font-size: 13px;
+      }
+      button {
+        padding: 3px 8px;
+        font: inherit;
+        color: inherit;
+        background: transparent;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      button[aria-pressed="true"] {
+        background: var(--hit);
+      }
+      .seg {
+        display: inline-flex;
+      }
+      .seg button {
+        border-radius: 0;
+        margin-left: -1px;
+      }
+      .seg button:first-child {
+        border-radius: 6px 0 0 6px;
+        margin-left: 0;
+      }
+      .seg button:last-child {
+        border-radius: 0 6px 6px 0;
+      }
+      .zoom {
+        min-width: 3.6em;
+        color: var(--dim);
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+      }
+      .spacer {
+        flex: 1;
+      }
+      #info {
+        padding: 4px 10px;
+        border-bottom: 1px solid var(--line);
+        background: var(--soft);
+        color: var(--dim);
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      #stage {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        overflow: hidden;
+        cursor: grab;
+        touch-action: none;
+        outline-offset: -2px;
+        background: var(--check-a);
+      }
+      #stage.dragging {
+        cursor: grabbing;
+      }
+      #stage[data-bg="checker"] {
+        background-color: var(--check-a);
+        background-image:
+          linear-gradient(
+            45deg,
+            var(--check-b) 25%,
+            transparent 25%,
+            transparent 75%,
+            var(--check-b) 75%
+          ),
+          linear-gradient(
+            45deg,
+            var(--check-b) 25%,
+            transparent 25%,
+            transparent 75%,
+            var(--check-b) 75%
+          );
+        background-size: 16px 16px;
+        background-position:
+          0 0,
+          8px 8px;
+      }
+      #stage[data-bg="light"] {
+        background: #ffffff;
+      }
+      #stage[data-bg="dark"] {
+        background: #1d1d22;
+      }
+      #pic {
+        position: absolute;
+        left: 0;
+        top: 0;
+        max-width: none;
+        transform-origin: 0 0;
+        user-select: none;
+        -webkit-user-drag: none;
+      }
+      #src {
+        flex: 1;
+        min-height: 0;
+        margin: 0;
+        padding: 10px 14px;
+        overflow: auto;
+        font:
+          12.5px/1.5 ui-monospace,
+          Consolas,
+          monospace;
+        white-space: pre;
+        tab-size: 2;
+      }
+      #src.wrap {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .msg {
+        margin: 0;
+        padding: 24px;
+        color: var(--dim);
+        text-align: center;
+      }
+      .callout {
+        margin: 0;
+        padding: 6px 12px;
+        border-bottom: 1px solid var(--line);
+        background: var(--soft);
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="bar">
+      <div class="seg" role="group" aria-label="View">
+        <button id="v-img" aria-pressed="true">Image</button>
+        <button id="v-src" aria-pressed="false">Source</button>
+      </div>
+      <div class="seg" id="zoomgroup" role="group" aria-label="Zoom">
+        <button id="out" title="Zoom out (-)" aria-label="Zoom out">−</button>
+        <button
+          id="zlevel"
+          class="zoom"
+          title="Actual size (1)"
+          aria-label="Zoom level, actual size"
+        >
+          —
+        </button>
+        <button id="in" title="Zoom in (+)" aria-label="Zoom in">+</button>
+      </div>
+      <button id="fit" title="Fit to window (0)">Fit</button>
+      <div class="seg" id="bggroup" role="group" aria-label="Background">
+        <button id="bg-checker" aria-pressed="true" title="Checkerboard">Checker</button>
+        <button id="bg-light" aria-pressed="false" title="Light background">Light</button>
+        <button id="bg-dark" aria-pressed="false" title="Dark background">Dark</button>
+      </div>
+      <span class="spacer"></span>
+      <button id="wrap" aria-pressed="false" hidden>Wrap</button>
+    </div>
+    <div id="info" role="status"></div>
+    <div id="note" class="callout" hidden></div>
+    <div id="stage" tabindex="0" data-bg="checker" aria-label="Image preview">
+      <img id="pic" alt="" hidden />
+      <p id="msg" class="msg">Waiting…</p>
+    </div>
+    <pre id="src" tabindex="0" hidden></pre>
+    <script src="svg.js"></script>
+    <script>
+      // A file's contents are untrusted. The picture is an <img> whose address is the file's own
+      // bytes as a data: URL: the browser draws an SVG in an <img> without running its scripts or
+      // loading anything it points at. The source is only ever set with textContent.
+      const LIMIT = 1024 * 1024;
+      const $ = (id) => document.getElementById(id);
+      const stage = $("stage");
+      const pic = $("pic");
+      const srcView = $("src");
+
+      // The page talks to Folio with messages; see docs/PLUGINS.md.
+      let nextId = 1;
+      const pending = new Map();
+      function call(method, params) {
+        return new Promise((resolve, reject) => {
+          const id = nextId++;
+          pending.set(id, { resolve, reject });
+          parent.postMessage({ folio: 1, id, method, params }, "*");
+        });
+      }
+      window.addEventListener("message", (e) => {
+        const m = e.data;
+        if (!m || m.folio !== 1) return;
+        if (m.id !== undefined) {
+          const waiting = pending.get(m.id);
+          pending.delete(m.id);
+          if (m.error !== undefined) waiting?.reject(new Error(m.error));
+          else waiting?.resolve(m.result);
+        } else if (m.event === "preview" && m.preview === "svg") {
+          open(m.path);
+        }
+      });
+
+      const fmt = (n) =>
+        n < 1024
+          ? `${n} bytes`
+          : n < 1048576
+            ? `${(n / 1024).toFixed(1)} KB`
+            : `${(n / 1048576).toFixed(1)} MB`;
+
+      let generation = 0;
+      let view = "img";
+      let natural = null; // { w, h } of the picture as drawn at scale 1
+      let t = { k: 1, x: 0, y: 0 };
+      let fitted = true; // follows the window until the person zooms or pans
+      let drawable = false;
+      let info = null;
+      let sizeNote = "";
+
+      function setMessage(text) {
+        const m = $("msg");
+        m.textContent = text;
+        m.hidden = !text;
+      }
+
+      async function open(path) {
+        const mine = ++generation;
+        drawable = false;
+        natural = null;
+        pic.hidden = true;
+        pic.removeAttribute("src");
+        srcView.textContent = "";
+        $("info").textContent = "";
+        $("note").hidden = true;
+        setMessage("Loading…");
+        syncControls();
+        try {
+          const r = await call("readBytes", { path, offset: 0, length: LIMIT });
+          if (mine !== generation) return;
+          const truncated = r.end < r.size;
+          const text = Svg.decode(r.data);
+          srcView.textContent = text;
+          info = Svg.info(text);
+          sizeNote = truncated ? `Showing the first ${fmt(r.end)} of ${fmt(r.size)}` : fmt(r.size);
+          if (truncated) {
+            const n = $("note");
+            n.textContent = `This file is larger than ${fmt(LIMIT)}, so it is not drawn. The start of its source is shown.`;
+            n.hidden = false;
+            setMessage("");
+            view = "src";
+            syncControls();
+            return;
+          }
+          if (!info) {
+            const n = $("note");
+            n.textContent = "There is no <svg> element in this file, so it can't be drawn.";
+            n.hidden = false;
+            setMessage("");
+            view = "src";
+            syncControls();
+            return;
+          }
+          pic.onload = () => {
+            if (mine !== generation) return;
+            drawable = true;
+            natural = Svg.drawnSize(info, pic.naturalWidth, pic.naturalHeight);
+            pic.style.width = `${natural.w}px`;
+            pic.style.height = `${natural.h}px`;
+            pic.hidden = false;
+            setMessage("");
+            fitted = true;
+            view = "img";
+            syncControls();
+            refit();
+          };
+          pic.onerror = () => {
+            if (mine !== generation) return;
+            const n = $("note");
+            n.textContent =
+              "The browser could not draw this file as an SVG picture. Its source is shown.";
+            n.hidden = false;
+            setMessage("");
+            view = "src";
+            syncControls();
+          };
+          pic.src = Svg.dataUrl(r.data);
+          syncControls();
+        } catch (e) {
+          if (mine === generation) {
+            view = "img";
+            setMessage(e.message);
+            syncControls();
+          }
+        }
+      }
+
+      // ---- Zoom and pan ----
+
+      function apply() {
+        pic.style.transform = `translate(${t.x}px, ${t.y}px) scale(${t.k})`;
+        const pct = Math.round(t.k * 100);
+        $("zlevel").textContent = drawable ? `${pct}%` : "—";
+      }
+      function viewSize() {
+        return { w: stage.clientWidth, h: stage.clientHeight };
+      }
+      function refit() {
+        if (!drawable || view !== "img") return;
+        const v = viewSize();
+        t = Svg.fit(v.w, v.h, natural.w, natural.h);
+        fitted = true;
+        apply();
+      }
+      function zoomBy(factor, cx, cy) {
+        if (!drawable) return;
+        const v = viewSize();
+        t = Svg.zoomAt(t, factor, cx ?? v.w / 2, cy ?? v.h / 2);
+        fitted = false;
+        apply();
+      }
+      function actualSize() {
+        if (!drawable) return;
+        const v = viewSize();
+        t = Svg.centre(v.w, v.h, natural.w, natural.h, 1);
+        fitted = false;
+        apply();
+      }
+
+      stage.addEventListener(
+        "wheel",
+        (e) => {
+          if (!drawable) return;
+          e.preventDefault();
+          const r = stage.getBoundingClientRect();
+          zoomBy(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
+        },
+        { passive: false },
+      );
+      let drag = null;
+      stage.addEventListener("pointerdown", (e) => {
+        if (!drawable || e.button !== 0) return;
+        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, tx: t.x, ty: t.y };
+        stage.setPointerCapture(e.pointerId);
+        stage.classList.add("dragging");
+        stage.focus();
+      });
+      stage.addEventListener("pointermove", (e) => {
+        if (!drag || e.pointerId !== drag.id) return;
+        t = { k: t.k, x: drag.tx + e.clientX - drag.x, y: drag.ty + e.clientY - drag.y };
+        fitted = false;
+        apply();
+      });
+      const endDrag = (e) => {
+        if (drag && e.pointerId === drag.id) {
+          drag = null;
+          stage.classList.remove("dragging");
+        }
+      };
+      stage.addEventListener("pointerup", endDrag);
+      stage.addEventListener("pointercancel", endDrag);
+      stage.addEventListener("dblclick", () => (fitted ? actualSize() : refit()));
+      stage.addEventListener("keydown", (e) => {
+        if (!drawable || e.ctrlKey || e.metaKey || e.altKey) return;
+        const step = 48;
+        const pan = (dx, dy) => {
+          t = { k: t.k, x: t.x + dx, y: t.y + dy };
+          fitted = false;
+          apply();
+        };
+        switch (e.key) {
+          case "+":
+          case "=":
+            zoomBy(1.25);
+            break;
+          case "-":
+          case "_":
+            zoomBy(1 / 1.25);
+            break;
+          case "0":
+            refit();
+            break;
+          case "1":
+            actualSize();
+            break;
+          case "ArrowLeft":
+            pan(step, 0);
+            break;
+          case "ArrowRight":
+            pan(-step, 0);
+            break;
+          case "ArrowUp":
+            pan(0, step);
+            break;
+          case "ArrowDown":
+            pan(0, -step);
+            break;
+          default:
+            return;
+        }
+        e.preventDefault();
+      });
+      new ResizeObserver(() => {
+        if (fitted) refit();
+      }).observe(stage);
+
+      $("in").onclick = () => zoomBy(1.25);
+      $("out").onclick = () => zoomBy(1 / 1.25);
+      $("zlevel").onclick = actualSize;
+      $("fit").onclick = refit;
+
+      // ---- Background, view and readout ----
+
+      for (const bg of ["checker", "light", "dark"]) {
+        $(`bg-${bg}`).onclick = () => {
+          stage.dataset.bg = bg;
+          for (const b of ["checker", "light", "dark"]) {
+            $(`bg-${b}`).setAttribute("aria-pressed", String(b === bg));
+          }
+        };
+      }
+      for (const [id, v] of [
+        ["v-img", "img"],
+        ["v-src", "src"],
+      ]) {
+        $(id).onclick = () => {
+          view = v;
+          syncControls();
+          if (v === "img") requestAnimationFrame(() => fitted && refit());
+        };
+      }
+      $("wrap").onclick = () => {
+        const on = !srcView.classList.contains("wrap");
+        srcView.classList.toggle("wrap", on);
+        $("wrap").setAttribute("aria-pressed", String(on));
+      };
+
+      function syncControls() {
+        const showImg = view === "img";
+        stage.hidden = !showImg;
+        srcView.hidden = showImg;
+        $("wrap").hidden = showImg;
+        $("v-img").setAttribute("aria-pressed", String(showImg));
+        $("v-src").setAttribute("aria-pressed", String(!showImg));
+        $("v-img").disabled = !drawable && showImg === false;
+        for (const id of ["in", "out", "zlevel", "fit"]) $(id).disabled = !drawable || !showImg;
+        for (const b of ["checker", "light", "dark"]) $(`bg-${b}`).disabled = !drawable;
+        const bits = [];
+        if (info) bits.push(Svg.describe(info, drawable ? natural : null));
+        if (sizeNote) bits.push(sizeNote);
+        $("info").textContent = bits.filter(Boolean).join(" · ");
+        apply();
+      }
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Tab" || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.target === document.body) stage.focus();
+      });
+
+      syncControls();
+      parent.postMessage({ folio: 1, event: "ready" }, "*");
+    </script>
+  </body>
+</html>

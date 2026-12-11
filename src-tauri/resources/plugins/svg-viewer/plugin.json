@@ -1,0 +1,11 @@
+{
+  "id": "svg-viewer",
+  "name": "SVG viewer",
+  "version": "1.0.0",
+  "description": "Quick Look for SVG files: zoom and pan, background toggle, size readout and a safe source view.",
+  "api": 1,
+  "entry": "index.html",
+  "permissions": ["read"],
+  "previews": [{ "id": "svg", "title": "SVG viewer", "extensions": ["svg"] }],
+  "thumbnails": [{ "extensions": ["svg"], "image": "thumb.svg", "color": "#e8590c" }]
+}
