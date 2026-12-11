@@ -13,3 +13,7 @@ site/tokens.css
 
 # Linux packages made by npm run linux:packages
 /dist-linux/
+
+# A stray "~" folder made by a command that did not expand the home directory; it can hold
+# the updater signing key.
+/~/
