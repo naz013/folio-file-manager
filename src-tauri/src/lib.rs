@@ -3,6 +3,7 @@ mod about;
 mod app_menu;
 mod archive_view;
 mod bin;
+mod checksum;
 mod civil;
 mod cleanup;
 #[cfg(test)]
@@ -226,6 +227,7 @@ pub fn run() {
         .manage(watch::DirWatcher::default())
         .manage(preview::Current::default())
         .manage(commands::Measuring::default())
+        .manage(commands::Hashing::default())
         .manage(commands::Searching::default())
         .manage(commands::SmartWalks::default())
         .setup(|app| {
@@ -308,7 +310,12 @@ pub fn run() {
                 session.flush();
             }
             WindowEvent::Moved(_) | WindowEvent::Resized(_) => window::track(window),
-            WindowEvent::Destroyed => window.state::<watch::DirWatcher>().unwatch(window.label()),
+            WindowEvent::Destroyed => {
+                window.state::<watch::DirWatcher>().unwatch(window.label());
+                window
+                    .state::<commands::Hashing>()
+                    .cancel_window(window.label());
+            }
             _ => {}
         })
         .with_protocols()
@@ -407,6 +414,8 @@ pub fn run() {
             commands::scan_size,
             commands::measure_dir,
             commands::measure_cancel,
+            commands::checksum,
+            commands::checksum_cancel,
             commands::search_dir,
             commands::search_cancel,
             commands::scan_roots,

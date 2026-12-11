@@ -147,6 +147,7 @@
   import EmptyState from "$lib/components/EmptyState.svelte";
   import SearchBar from "$lib/components/SearchBar.svelte";
   import TagChips from "$lib/components/TagChips.svelte";
+  import ChecksumCopy from "$lib/components/ChecksumCopy.svelte";
   import Inspector from "$lib/components/Inspector.svelte";
   import Palette, { type PaletteItem } from "$lib/components/Palette.svelte";
   import ShelfPanel from "$lib/components/ShelfPanel.svelte";
@@ -460,6 +461,7 @@
       return;
     }
     const one = paths.length === 1 ? paths[0] : null;
+    const file = one && sidePane?.selectedEntries().find((e) => e.path === one && !e.isDir);
     menu = {
       ...at,
       items: paths.length
@@ -480,6 +482,7 @@
               hint: hintFor("copyPath"),
               run: () => copyAsText(sidePane?.selectedPaths() ?? paths, "path"),
             },
+            ...(file ? [{ label: "Copy SHA-256", run: () => copySha256(file.path) }] : []),
             "separator",
             {
               label: `Move to ${bin}`,
@@ -2397,6 +2400,7 @@
     // Read now: the palette's field takes the keyboard from the second pane once it opens.
     const toCopy = activePaths(picked);
     const anyToCopy = toCopy.length > 0;
+    const toHash = inBin ? null : activeFile(picked);
     // The tiles show in the grid, and in the gallery where it falls back to one (a search).
     const gridOn = !place && (view === "grid" || (view === "gallery" && !!(resultView || search)));
     const action = (label: string, detail: string | undefined, run: () => void, when = true) =>
@@ -2411,6 +2415,7 @@
       ...action("Copy path", hintFor("copyPath"), () => copyAsText(toCopy, "path"), anyToCopy),
       ...action("Copy name", undefined, () => copyAsText(toCopy, "name"), anyToCopy),
       ...action("Copy parent path", undefined, () => copyAsText(toCopy, "parent"), anyToCopy),
+      ...action("Copy SHA-256", undefined, () => toHash && copySha256(toHash), !!toHash),
       ...action("Paste", hintFor("paste"), paste, !noFolder),
       ...action("Open the clipboard shelf", hintFor("shelf"), () => (shelfOpen = true)),
       ...action(
@@ -2711,6 +2716,7 @@
         hint: hintFor("copyPath"),
         run: () => copyAsText(activePaths(), "path"),
       },
+      ...(one && !one.isDir ? [{ label: "Copy SHA-256", run: () => copySha256(one.path) }] : []),
       ...(one ? [{ label: "Rename", hint: "F2", run: () => (renaming = one.path) }] : []),
       ...(picked.length > 1
         ? [{ label: "Rename…", hint: "F2", run: () => (bulkOpen = true) }]
@@ -2831,6 +2837,15 @@
   function cutSelection() {
     shelfMark("cut");
   }
+
+  let checksumCopy = $state<ChecksumCopy>();
+  const copySha256 = (file: string) => checksumCopy?.start(file);
+
+  /** The one selected file of whichever pane has the keyboard; null for anything else. */
+  const activeFile = (picked: Entry[]) => {
+    const list = sideActive ? (sidePane?.selectedEntries() ?? []) : picked;
+    return list.length === 1 && !list[0].isDir ? list[0].path : null;
+  };
 
   /** Puts the items' paths, names or parent folders on the system clipboard, as text. */
   async function copyAsText(paths: string[], kind: CopyKind) {
@@ -3577,8 +3592,11 @@
       have={tagState}
       ontoggle={toggleTag}
       clearControls={!settings.nativeFrame}
+      checksums={!inBin}
     />
   {/if}
+
+  <ChecksumCopy bind:this={checksumCopy} {notify} />
 
   {#if !settings.nativeFrame}<WindowControls />{/if}
 

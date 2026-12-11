@@ -1,4 +1,5 @@
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
+import type { Digests } from "$lib/checksum";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { ArchiveListing } from "$lib/archive";
@@ -565,6 +566,28 @@ export interface Conflict {
 export type Choice = "replace" | "skip" | "both";
 export const findConflicts = (sources: string[], dest: string) =>
   invoke<Conflict[]>("find_conflicts", { sources, dest });
+
+/** A checksum being computed: `result` is null once it is cancelled. */
+export interface ChecksumJob {
+  result: Promise<Digests | null>;
+  cancel: () => void;
+}
+/** Ids start from the time, so a reloaded page does not reuse one still in use. */
+let checksumIds = Date.now();
+/** Computes the SHA-256 of a file in the background, and with `older` its SHA-1 and MD5. */
+export function startChecksum(path: string, older: boolean): ChecksumJob {
+  const id = ++checksumIds;
+  let running = true;
+  const result = invoke<Digests | null>("checksum", { id, path, older }).finally(() => {
+    running = false;
+  });
+  const cancel = () => {
+    // A job that has ended has nothing to stop, and a stop for it would be left behind.
+    if (running) invoke("checksum_cancel", { id }).catch(() => {});
+    running = false;
+  };
+  return { result, cancel };
+}
 
 /**
  * Starts copying in the background; resolves to the id of the job in the queue. The

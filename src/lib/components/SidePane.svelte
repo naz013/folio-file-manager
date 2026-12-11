@@ -156,6 +156,11 @@
     return go(target);
   }
 
+  /** The selected items, as listed. */
+  export function selectedEntries(): Entry[] {
+    return selected();
+  }
+
   /** The selected items' paths, in the order the list shows them. */
   export function selectedPaths(): string[] {
     return selected().map((e) => e.path);

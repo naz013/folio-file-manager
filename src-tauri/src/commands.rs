@@ -1514,6 +1514,87 @@ pub fn measure_cancel(jobs: tauri::State<'_, Measuring>, id: u64) {
     jobs.flag(id).store(true, Ordering::Relaxed);
 }
 
+/// The checksums under way, by the id the window gave each, so it can stop them.
+#[derive(Default)]
+pub struct Hashing(std::sync::Mutex<std::collections::HashMap<(String, u64), Arc<AtomicBool>>>);
+
+impl Hashing {
+    fn jobs(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<(String, u64), Arc<AtomicBool>>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The cancel flag of checksum `id` of the window called `window`. A cancel that comes
+    /// before the work has started leaves the flag set, so it ends at once.
+    fn flag(&self, window: &str, id: u64) -> Arc<AtomicBool> {
+        Arc::clone(self.jobs().entry((window.to_owned(), id)).or_default())
+    }
+
+    fn done(&self, window: &str, id: u64) {
+        self.jobs().remove(&(window.to_owned(), id));
+    }
+
+    /// Stops every checksum of a window that is gone: nobody is left to read the answer, and
+    /// the open file would keep its drive from being removed.
+    pub fn cancel_window(&self, window: &str) {
+        for ((owner, _), flag) in self.jobs().iter() {
+            if owner == window {
+                flag.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+/// The SHA-256 of a file, and with `older` its SHA-1 and MD5 too, read in the background:
+/// nothing if `checksum_cancel` stopped it. A file that is only in the cloud is refused with
+/// [`crate::preview::CLOUD_ONLY`], because reading it would download it.
+#[tauri::command]
+pub async fn checksum(
+    window: tauri::Window,
+    jobs: tauri::State<'_, Hashing>,
+    id: u64,
+    path: String,
+    older: bool,
+) -> CmdResult<Option<crate::checksum::Digests>> {
+    let cancel = jobs.flag(window.label(), id);
+    let flag = Arc::clone(&cancel);
+    let file = PathBuf::from(&path);
+    let outcome = slow::CHECKSUMS
+        .run(slow::CHECKSUM, move || {
+            crate::checksum::digests(&file, older, &flag)
+        })
+        .await;
+    jobs.done(window.label(), id);
+    // A read that is still waiting on its disk stops when the disk answers.
+    if !matches!(outcome, slow::Outcome::Done(_)) {
+        cancel.store(true, Ordering::Relaxed);
+    }
+    checksum_result(&path, outcome)
+}
+
+fn checksum_result<T>(path: &str, outcome: slow::Outcome<std::io::Result<T>>) -> CmdResult<T> {
+    match outcome {
+        slow::Outcome::Done(Ok(found)) => Ok(found),
+        slow::Outcome::Done(Err(e)) if e.to_string() == crate::preview::CLOUD_ONLY => {
+            Err(crate::preview::CLOUD_ONLY.into())
+        }
+        slow::Outcome::Done(Err(e)) => Err(format!("Cannot read {path}: {e}")),
+        slow::Outcome::TimedOut => Err(format!("Reading {path} took too long")),
+        slow::Outcome::Busy => {
+            Err("Other checksums are still being computed. Try again in a moment.".into())
+        }
+        slow::Outcome::Failed => Err(format!("Cannot read {path}: the read failed")),
+    }
+}
+
+#[tauri::command]
+pub fn checksum_cancel(window: tauri::Window, jobs: tauri::State<'_, Hashing>, id: u64) {
+    jobs.flag(window.label(), id).store(true, Ordering::Relaxed);
+}
+
 /// What a search tells the window that started it.
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -2655,6 +2736,43 @@ pub fn perf_report(event: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_checksum_cancelled_before_it_starts_is_already_stopped() {
+        let jobs = Hashing::default();
+        jobs.flag("main", 1).store(true, Ordering::Relaxed);
+        assert!(jobs.flag("main", 1).load(Ordering::Relaxed));
+        // Another window's job, and another job of this one, go on.
+        assert!(!jobs.flag("other", 1).load(Ordering::Relaxed));
+        assert!(!jobs.flag("main", 2).load(Ordering::Relaxed));
+        // A finished job is forgotten.
+        jobs.done("main", 1);
+        assert!(!jobs.flag("main", 1).load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_window_that_closes_stops_its_checksums_and_no_others() {
+        let jobs = Hashing::default();
+        let closed = jobs.flag("a", 1);
+        let open = jobs.flag("b", 1);
+        jobs.cancel_window("a");
+        assert!(closed.load(Ordering::Relaxed));
+        assert!(!open.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_checksum_refused_for_the_cloud_says_so_plainly_and_other_errors_name_the_file() {
+        let refused = slow::Outcome::Done(Err(std::io::Error::other(crate::preview::CLOUD_ONLY)));
+        assert_eq!(
+            checksum_result::<()>("C:/x.iso", refused).unwrap_err(),
+            crate::preview::CLOUD_ONLY
+        );
+        let broken = slow::Outcome::Done(Err(std::io::Error::other("bad sector")));
+        assert_eq!(
+            checksum_result::<()>("C:/x.iso", broken).unwrap_err(),
+            "Cannot read C:/x.iso: bad sector"
+        );
+    }
 
     #[test]
     fn a_preview_that_was_refused_for_the_cloud_says_so_plainly() {

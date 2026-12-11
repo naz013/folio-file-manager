@@ -41,6 +41,7 @@ export const TOPICS: readonly HelpTopic[] = [
       "Ctrl+C and Ctrl+X mark files, and Ctrl+V puts them in the open folder. Nothing moves until you paste, so a cut file stays where it is until then.",
       "The shelf keeps everything you marked, from several folders, so you can paste it all in one go. Open it with Ctrl+Shift+V.",
       "To copy where files are rather than the files, use Copy path (Ctrl+Shift+C): it puts the full path of each selected item on the clipboard as text, one per line. Ctrl+K also offers Copy name and Copy parent path.",
+      "To check a download, select the file and use Checksums in the inspector: paste the published SHA-256, SHA-1 or MD5 to see whether it matches. Copy SHA-256, in the right-click menu and in Ctrl+K, copies the hash. Files that are only in the cloud are not read, so nothing gets downloaded.",
     ],
   },
   {

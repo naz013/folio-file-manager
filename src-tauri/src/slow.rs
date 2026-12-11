@@ -21,6 +21,13 @@ pub const MEASURE: Duration = Duration::from_mins(5);
 /// nobody asked for it, so it must not go on and on.
 pub const MEASURE_AUTO: Duration = Duration::from_secs(30);
 
+/// How long computing a checksum may take: it reads the whole file, so a disk image on a slow
+/// drive needs hours rather than seconds. A cancel ends it long before this.
+pub const CHECKSUM: Duration = Duration::from_hours(4);
+
+/// Where checksums are computed: long reads, so only a couple at once.
+pub static CHECKSUMS: LazyLock<Lane> = LazyLock::new(|| Lane::new(2));
+
 /// How long a thumbnail may take before the plain icon is shown instead.
 pub const THUMBNAIL: Duration = Duration::from_secs(5);
 

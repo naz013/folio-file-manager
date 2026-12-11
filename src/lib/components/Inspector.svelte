@@ -72,6 +72,7 @@
   import { formatDate, formatSize } from "$lib/format";
   import { hasDetails } from "$lib/imageinfo";
   import { tagColor } from "$lib/tags";
+  import Checksums from "./Checksums.svelte";
   import FolderIcon from "./FolderIcon.svelte";
   import ImageDetails from "./ImageDetails.svelte";
   import Thumbnail from "./Thumbnail.svelte";
@@ -84,6 +85,7 @@
     have,
     ontoggle,
     clearControls = false,
+    checksums = true,
   }: {
     /** The folder shown, or null in a tag view. */
     folder: string | null;
@@ -97,6 +99,8 @@
     ontoggle: (id: number) => void;
     /** Window buttons are drawn over the top of this panel: start below them. */
     clearControls?: boolean;
+    /** Whether the items are files on disk that can be read: not so in the Recycle Bin. */
+    checksums?: boolean;
   } = $props();
 
   const total = (items: Entry[]) => items.reduce((sum, e) => sum + (e.isDir ? 0 : e.size), 0);
@@ -249,6 +253,11 @@
     </dl>
     {#if !item.isDir && hasDetails(item.name)}
       {#key item.path}<ImageDetails path={item.path} layout="list" />{/key}
+    {/if}
+    {#if !item.isDir && checksums}
+      {#key `${item.path}\u0000${item.size}\u0000${item.modified}`}
+        <Checksums path={item.path} />
+      {/key}
     {/if}
   {:else if picked.length > 1}
     <h2 class="name">{plural(picked.length, "item")} selected</h2>
