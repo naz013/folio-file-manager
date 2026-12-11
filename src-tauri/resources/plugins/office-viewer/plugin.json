@@ -1,0 +1,23 @@
+{
+  "id": "office-viewer",
+  "name": "Office viewer",
+  "version": "1.0.0",
+  "description": "Quick Look for Word, Excel, PowerPoint and OpenDocument files: text with headings, lists and tables, sortable sheets and a slide outline, read offline.",
+  "api": 1,
+  "entry": "index.html",
+  "permissions": ["read"],
+  "previews": [
+    {
+      "id": "office",
+      "title": "Office viewer",
+      "extensions": ["docx", "xlsx", "pptx", "odt", "ods"]
+    }
+  ],
+  "thumbnails": [
+    {
+      "extensions": ["docx", "xlsx", "pptx", "odt", "ods"],
+      "image": "thumb.svg",
+      "color": "#2b6cb0"
+    }
+  ]
+}

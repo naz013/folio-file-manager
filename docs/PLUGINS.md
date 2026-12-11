@@ -48,6 +48,7 @@ and an install folder only an administrator can write are what protect the progr
 | [Hex viewer](plugins/hex-viewer.md)           | `.bin`, `.dat`, `.dll`, `.sqlite`, `.iso` and more     | Offsets, bytes and text, go to an offset, find bytes or text             |
 | [SVG viewer](plugins/svg-viewer.md)           | `.svg`                                                 | Zoom and pan, background toggle, viewBox readout, safe Source view       |
 | [Font viewer](plugins/font-viewer.md)         | `.ttf`, `.otf`, `.woff`, `.woff2`                      | Editable sample, size waterfall, character overview, names and glyphs    |
+| [Office viewer](plugins/office-viewer.md)     | `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`              | Text and tables, sortable sheets, slide outline, all offline             |
 
 Each plugin has a page in [`docs/plugins/`](plugins/) with its file types, what it asks for, what it
 shows, its limits, how it is built and its thumbnail art. A new bundled plugin needs a page too: a test fails without one.
