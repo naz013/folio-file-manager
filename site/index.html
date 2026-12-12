@@ -6,58 +6,268 @@
     <title>Folio — a calm file manager</title>
     <meta
       name="description"
-      content="Folio is a lightweight file manager for Windows, macOS and Linux, with tabs, color tags, drag and drop, a space breakdown and safe cleanup."
+      content="Folio is a free, open-source file manager for Windows, macOS and Linux, with undo, color tags, a space breakdown and cleanup you review first."
     />
     <link rel="icon" href="favicon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap"
+    />
     <link rel="stylesheet" href="tokens.css" />
     <link rel="stylesheet" href="site.css" />
   </head>
   <body>
-    <header class="wrap top">
-      <a class="brand" href="./">
-        <img src="favicon.png" alt="" width="28" height="28" />
-        Folio
-      </a>
-      <a class="link" href="https://github.com/naz013/folio-file-manager">GitHub</a>
+    <header class="hero">
+      <nav class="wrap top" aria-label="Main">
+        <a class="brand" href="./">
+          <img src="favicon.png" alt="" width="28" height="28" />
+          Folio
+        </a>
+        <span class="links">
+          <a href="#download-section">Download</a>
+          <a href="https://github.com/naz013/folio-file-manager">GitHub</a>
+        </span>
+      </nav>
+
+      <div class="wrap pitch">
+        <div>
+          <h1>Change your mind.</h1>
+          <p class="lead">
+            Folio is a calm file manager for Windows, macOS and Linux. Move, rename or delete, then
+            take it back with <kbd>Ctrl</kbd> <kbd>Z</kbd>.
+          </p>
+          <p class="actions">
+            <a
+              class="button"
+              href="https://github.com/naz013/folio-file-manager/releases/latest"
+              id="download"
+              >Download Folio</a
+            >
+            <span class="note">Free and open source. No account.</span>
+          </p>
+        </div>
+
+        <figure class="demo" id="demo">
+          <div class="folder-tab">Try it here</div>
+          <div class="folder">
+            <ul class="files">
+              <li>
+                <button type="button" aria-pressed="true">
+                  <span class="dot red"></span><span class="name">tax-return.pdf</span>
+                  <span class="size">412 KB</span>
+                </button>
+              </li>
+              <li>
+                <button type="button" aria-pressed="false">
+                  <span class="dot blue"></span><span class="name">lisbon-042.jpg</span>
+                  <span class="size">3.8 MB</span>
+                </button>
+              </li>
+              <li>
+                <button type="button" aria-pressed="false">
+                  <span class="dot green"></span><span class="name">budget.xlsx</span>
+                  <span class="size">58 KB</span>
+                </button>
+              </li>
+              <li>
+                <button type="button" aria-pressed="false">
+                  <span class="dot"></span><span class="name">setup-old.exe</span>
+                  <span class="size">214 MB</span>
+                </button>
+              </li>
+              <li>
+                <button type="button" aria-pressed="false">
+                  <span class="dot purple"></span><span class="name">demo-tape.wav</span>
+                  <span class="size">31 MB</span>
+                </button>
+              </li>
+            </ul>
+            <p class="empty" hidden>This folder is empty. Undo brings everything back.</p>
+            <div class="tools" hidden>
+              <button type="button" data-act="archive">Move to Archive</button>
+              <button type="button" data-act="trash">Delete</button>
+              <button type="button" data-act="undo" class="undo" disabled>Undo</button>
+            </div>
+            <p class="status" role="status">Pretend files. Pick one and delete it.</p>
+          </div>
+          <figcaption>
+            On macOS, deleted files come back through Finder's Put Back. Moves and renames undo
+            everywhere.
+          </figcaption>
+        </figure>
+      </div>
     </header>
 
     <main>
-      <section class="wrap hero">
-        <h1>A calm place for your files.</h1>
-        <p class="lead">
-          Folio is a lightweight, Finder-inspired file manager for Windows, macOS and Linux. Tabs,
-          color tags, drag and drop, a space breakdown and cleanup that always goes through the
-          trash.
-        </p>
-        <div class="actions">
-          <a
-            class="button"
-            href="https://github.com/naz013/folio-file-manager/releases/latest"
-            id="download"
-          >
-            Download Folio
-          </a>
-          <span class="note" id="download-note">Windows, macOS and Linux</span>
-        </div>
+      <section class="wrap drawer" aria-labelledby="drawer-title">
+        <h2 id="drawer-title">Open the drawer</h2>
+
+        <article class="sheet" style="--i: 0">
+          <h3>Space</h3>
+          <div class="body">
+            <div>
+              <p class="claim">See what fills your drive.</p>
+              <p>A breakdown shows which folders are heavy before you touch anything.</p>
+            </div>
+            <img
+              src="shots/space.png"
+              alt="Folio's space breakdown of a folder, with a chart and the largest folders"
+              width="2560"
+              height="1600"
+              loading="lazy"
+            />
+          </div>
+        </article>
+
+        <article class="sheet" style="--i: 1">
+          <h3>Cleanup</h3>
+          <div class="body">
+            <div>
+              <p class="claim">It suggests. You decide.</p>
+              <p>
+                Review the list first. What you approve goes to the Recycle Bin or Trash, never
+                straight to oblivion.
+              </p>
+            </div>
+            <img
+              src="shots/cleanup.png"
+              alt="Folio's cleanup review, listing suggested files with checkboxes"
+              width="2560"
+              height="1600"
+              loading="lazy"
+            />
+          </div>
+        </article>
+
+        <article class="sheet" style="--i: 2">
+          <h3>Quick Look</h3>
+          <div class="body">
+            <div>
+              <p class="claim">Press <kbd>Space</kbd> to look inside.</p>
+              <p>Preview a file without opening another app, then arrow to the next one.</p>
+            </div>
+            <img
+              src="shots/quicklook.png"
+              alt="A photo open in Folio's Quick Look preview"
+              width="2560"
+              height="1600"
+              loading="lazy"
+            />
+          </div>
+        </article>
+
+        <article class="sheet" style="--i: 3">
+          <h3>Ctrl K</h3>
+          <div class="body">
+            <div>
+              <p class="claim">Jump anywhere.</p>
+              <p>Type part of a folder or an action and go. Your hands stay on the keyboard.</p>
+            </div>
+            <img
+              src="shots/palette.png"
+              alt="Folio's command palette with folder and action results"
+              width="2560"
+              height="1600"
+              loading="lazy"
+            />
+          </div>
+        </article>
+
+        <article class="sheet" style="--i: 4">
+          <h3>Tags</h3>
+          <div class="body">
+            <div>
+              <p class="claim">Color that crosses folders.</p>
+              <p>Tag files wherever they live, then see each color's files together.</p>
+            </div>
+            <img
+              src="shots/tags.png"
+              alt="Files from different folders gathered under one color tag"
+              width="2560"
+              height="1600"
+              loading="lazy"
+            />
+          </div>
+        </article>
+
+        <article class="sheet night" style="--i: 5">
+          <h3>Two panes</h3>
+          <div class="body">
+            <div>
+              <p class="claim">Side by side, day or night.</p>
+              <p>Split the window to move things across. Light and dark follow your system.</p>
+            </div>
+            <img
+              src="shots/dual-dark.png"
+              alt="Folio in dark theme with two folders side by side"
+              width="2560"
+              height="1600"
+              loading="lazy"
+            />
+          </div>
+        </article>
       </section>
 
-      <section class="wrap downloads" aria-labelledby="downloads">
-        <h2 id="downloads">Download</h2>
+      <section class="wrap more" aria-labelledby="more-title">
+        <h2 id="more-title">Also in the folder</h2>
+        <dl>
+          <div>
+            <dt>Tabs</dt>
+            <dd>Keep several places open at once.</dd>
+          </div>
+          <div>
+            <dt>Clipboard shelf</dt>
+            <dd>Collect files from several folders, then paste them in one go.</dd>
+          </div>
+          <div>
+            <dt>Name clashes</dt>
+            <dd>Folio asks what to do instead of overwriting.</dd>
+          </div>
+          <div>
+            <dt>Big folders</dt>
+            <dd>Lists are virtualized, so scrolling stays smooth.</dd>
+          </div>
+          <div>
+            <dt>Plugins</dt>
+            <dd>
+              Sandboxed viewers for CSV, JSON, Markdown, Office documents, SQLite and more. Off
+              until you turn them on.
+            </dd>
+          </div>
+          <div>
+            <dt>What's next</dt>
+            <dd>
+              Read the
+              <a href="https://github.com/naz013/folio-file-manager/blob/main/docs/ROADMAP.md"
+                >roadmap</a
+              >.
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="wrap downloads" aria-labelledby="download-section">
+        <h2 id="download-section">Take it home</h2>
         <ul>
           <li data-os="windows">
-            <a class="card" href="https://github.com/naz013/folio-file-manager/releases/latest">
+            <a href="https://github.com/naz013/folio-file-manager/releases/latest">
+              <span class="page"><span>EXE</span></span>
               <h3>Windows</h3>
-              <p>Installer (.exe), with automatic updates.</p>
+              <p>Installer, with automatic updates.</p>
             </a>
           </li>
           <li data-os="macos">
-            <a class="card" href="https://github.com/naz013/folio-file-manager/releases/latest">
+            <a href="https://github.com/naz013/folio-file-manager/releases/latest">
+              <span class="page"><span>DMG</span></span>
               <h3>macOS</h3>
-              <p>One disk image (.dmg) for Apple silicon and Intel.</p>
+              <p>One disk image for Apple silicon and Intel.</p>
             </a>
           </li>
           <li data-os="linux">
-            <a class="card" href="https://github.com/naz013/folio-file-manager/releases/latest">
+            <a href="https://github.com/naz013/folio-file-manager/releases/latest">
+              <span class="page"><span>APP</span></span>
               <h3>Linux</h3>
               <p>AppImage, .deb and .rpm packages.</p>
             </a>
@@ -65,58 +275,17 @@
         </ul>
         <p class="note">
           Pick your file from the
-          <a class="link" href="https://github.com/naz013/folio-file-manager/releases/latest"
-            >latest release</a
-          >. Folio updates itself after that.
+          <a href="https://github.com/naz013/folio-file-manager/releases/latest">latest release</a>.
+          Folio updates itself after that.
         </p>
-      </section>
-
-      <section class="wrap features" aria-labelledby="features">
-        <h2 id="features">Made for people who live in their files</h2>
-        <ul>
-          <li>
-            <h3>Fast</h3>
-            <p>
-              Large folders scroll smoothly. Lists are virtualized, so size doesn't slow it down.
-            </p>
-          </li>
-          <li>
-            <h3>Tabs and color tags</h3>
-            <p>Keep several places open and mark files with colors you can find again.</p>
-          </li>
-          <li>
-            <h3>Safe by design</h3>
-            <p>
-              Deletes go to the Recycle Bin or Trash. Cleanup never removes anything permanently.
-            </p>
-          </li>
-          <li>
-            <h3>See where space goes</h3>
-            <p>A space breakdown shows which folders are heavy, before you clean up.</p>
-          </li>
-          <li>
-            <h3>Light and dark</h3>
-            <p>Follows your system theme, with a design that stays out of the way.</p>
-          </li>
-          <li>
-            <h3>On every desktop</h3>
-            <p>
-              The same app on Windows, macOS and Linux. See what is next on the
-              <a
-                class="link"
-                href="https://github.com/naz013/folio-file-manager/blob/main/docs/ROADMAP.md"
-                >roadmap</a
-              >.
-            </p>
-          </li>
-        </ul>
       </section>
     </main>
 
     <footer class="wrap foot">
       <span>Folio is free software under the AGPL-3.0.</span>
-      <a class="link" href="https://github.com/naz013/folio-file-manager/releases">All releases</a>
+      <a href="https://github.com/naz013/folio-file-manager/releases">All releases</a>
     </footer>
+
     <script>
       // Point the main button at the visitor's system. Without JavaScript it stays generic.
       const ua = navigator.userAgent;
@@ -130,9 +299,68 @@
       if (os) {
         const names = { windows: "Windows", macos: "macOS", linux: "Linux" };
         document.getElementById("download").textContent = "Download for " + names[os];
-        document.getElementById("download-note").textContent = "Also for the other systems below";
         document.querySelector('[data-os="' + os + '"]').classList.add("current");
       }
+
+      // The toy folder in the hero: delete, move and undo pretend files.
+      const demo = document.getElementById("demo");
+      const rows = [...demo.querySelectorAll(".files li")];
+      const tools = demo.querySelector(".tools");
+      const undo = demo.querySelector('[data-act="undo"]');
+      const status = demo.querySelector(".status");
+      const empty = demo.querySelector(".empty");
+      const done = [];
+      const nameOf = (row) => row.querySelector(".name").textContent;
+      const select = (row) =>
+        rows.forEach((r) => r.firstElementChild.setAttribute("aria-pressed", String(r === row)));
+      const selected = () =>
+        rows.find((r) => !r.hidden && r.firstElementChild.getAttribute("aria-pressed") === "true");
+      const refresh = () => {
+        const left = rows.some((r) => !r.hidden);
+        empty.hidden = left;
+        undo.disabled = done.length === 0;
+        tools.querySelector('[data-act="archive"]').disabled = !left;
+        tools.querySelector('[data-act="trash"]').disabled = !left;
+      };
+      const take = (where) => {
+        const row = selected();
+        if (!row) return;
+        row.hidden = true;
+        done.push(row);
+        select(rows.find((r) => !r.hidden));
+        status.textContent = nameOf(row) + " went to " + where + ". Undo brings it back.";
+        refresh();
+        // Keep the keyboard in the folder when the focused row has just left it.
+        if (row.contains(document.activeElement)) (selected()?.firstElementChild ?? undo).focus();
+      };
+      const back = () => {
+        const row = done.pop();
+        if (!row) return;
+        row.hidden = false;
+        select(row);
+        status.textContent = nameOf(row) + " is back where it was.";
+        const onUndo = document.activeElement === undo;
+        refresh();
+        if (onUndo && undo.disabled) row.firstElementChild.focus();
+      };
+      const acts = {
+        archive: () => take("Archive"),
+        trash: () => take(os === "windows" ? "the Recycle Bin" : "the Trash"),
+        undo: back,
+      };
+      demo.addEventListener("click", (event) => {
+        const button = event.target.closest("button");
+        if (!button) return;
+        if (button.dataset.act) acts[button.dataset.act]();
+        else select(button.parentElement);
+      });
+      demo.addEventListener("keydown", (event) => {
+        const isUndo = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z";
+        if (!isUndo && event.key !== "Delete") return;
+        event.preventDefault();
+        acts[isUndo ? "undo" : "trash"]();
+      });
+      tools.hidden = false;
     </script>
   </body>
 </html>

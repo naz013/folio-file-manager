@@ -3,6 +3,8 @@
 Plain HTML and CSS, deployed to GitHub Pages by `.github/workflows/pages.yml`.
 `tokens.css` is copied from `src/lib/styles/tokens.css` at build, so the page shares the app's design tokens.
 
+The screenshots in `shots/` are copies of app captures; retake them when the UI changes.
+
 Preview locally:
 
 ```bash

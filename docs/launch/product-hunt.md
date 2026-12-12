@@ -14,7 +14,7 @@ Folio
 **Tagline** (60 max). First one recommended.
 
 ```
-A calm file manager where you can undo moves and deletes
+A calm file manager with undo, tags and safe cleanup
 ```
 
 Alternatives:
@@ -30,7 +30,7 @@ The file manager that asks first and lets you undo
 **Description** (500 max)
 
 ```
-Folio is a free, open-source file manager for Windows, macOS and Linux. Tabs, color tags, a command palette, Quick Look and a clipboard shelf, plus undo for moves, renames and deletes. A space breakdown shows what fills your drive, and cleanup only suggests: you review the list, and files go to the Recycle Bin or Trash. No account, no ads. Built with Tauri and Rust.
+Folio is a free, open-source file manager for Windows, macOS and Linux. Tabs, color tags, a command palette, Quick Look and a clipboard shelf, plus undo for moves, renames and, on Windows and Linux, deletes. A space breakdown shows what fills your drive, and cleanup only suggests: you review the list, and files go to the Recycle Bin or Trash. No account, no ads. Built with Tauri and Rust.
 ```
 
 **Links**
@@ -75,7 +75,7 @@ Hi Product Hunt! I'm Nazar, and I made Folio.
 
 What I wanted was a file manager that stays out of the way and is hard to lose files with:
 
-• Delete goes to the Recycle Bin or Trash, and Ctrl+Z undoes moves, renames and deletes
+• Delete goes to the Recycle Bin or Trash, and Ctrl+Z undoes moves and renames, plus deletes on Windows and Linux (on macOS, use Finder's Put Back)
 • A name clash asks you what to do
 • Cleanup only suggests. You review the list before anything moves
 • Tabs, color tags, Ctrl+K, Quick Look on Space, and a shelf that collects files from several folders and pastes them at once
@@ -135,7 +135,7 @@ asking for votes.
 **X / Mastodon / Bluesky**
 
 ```
-Folio is on Product Hunt today: a calm, open-source file manager for Windows, macOS and Linux, with undo for moves and deletes. I'd love your feedback: [launch link]
+Folio is on Product Hunt today: a calm, open-source file manager for Windows, macOS and Linux, with undo for moves and renames. I'd love your feedback: [launch link]
 ```
 
 **LinkedIn / Reddit**
