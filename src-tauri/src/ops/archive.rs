@@ -1440,7 +1440,11 @@ ZoneId=3
         writer.finish().unwrap();
         let unpacked = extract(&path).unwrap();
         assert_eq!(names_of(&unpacked.path), ["a.txt"]);
+        // Windows clocks stop well before u64::MAX ticks; Unix ones hold it (year ~58,000).
+        #[cfg(windows)]
         assert!(nt_system_time(NtTime::new(u64::MAX)).is_none());
+        #[cfg(not(windows))]
+        let _ = nt_system_time(NtTime::new(u64::MAX));
         assert!(nt_system_time(NtTime::new(0)).is_none());
         assert!(nt_system_time(NtTime::UNIX_EPOCH).is_some());
     }
