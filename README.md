@@ -8,8 +8,9 @@ Tauri, so it starts quickly and stays light on memory.
 
 ## Why Folio
 
-- **Never lose a file.** Deletes go to the Recycle Bin or Trash, every move, rename and delete can
-  be undone with Ctrl+Z, and a conflict always asks what to do.
+- **Never lose a file.** Deletes go to the Recycle Bin or Trash, moves and renames can be undone
+  with Ctrl+Z, and a conflict always asks what to do. Ctrl+Z also brings back deleted files on
+  Windows and Linux; on macOS, use Finder's Put Back.
 - **Feels instant.** Large folders open fast and scroll smoothly; the budgets are written down in
   [Product](docs/PRODUCT.md) and treated as release blockers.
 - **Keyboard first, mouse friendly.** Every action has a shortcut, and Ctrl+K opens a command
