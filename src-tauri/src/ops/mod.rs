@@ -42,12 +42,14 @@ fn screen_all(paths: &[PathBuf]) -> Result<bin_guard::Screened<'static>, trash::
             (0, _) => "it is too big for the room left in the Recycle Bin",
             _ => "the Recycle Bin can't take it",
         };
-        return Err(trash::Error::Unknown {
-            description: format!(
-                "Folio did not move \"{}\" because {why}, and does not delete for good",
-                held.join("\", \"")
-            ),
-        });
+        let mut description = format!(
+            "Folio did not move \"{}\" because {why}, and does not delete for good",
+            held.join("\", \"")
+        );
+        if let Some(more) = screened.why_no_room() {
+            description = format!("{description}. {more}");
+        }
+        return Err(trash::Error::Unknown { description });
     }
     Ok(screened)
 }

@@ -178,6 +178,27 @@ pub fn recycle_limit(path: &Path) -> Option<u64> {
     bin_volume(path).room
 }
 
+/// A Recycle Bin's size limit.
+pub struct Capacity {
+    pub bytes: u64,
+    /// Set by a policy, so the bin's Properties can't change it.
+    pub by_policy: bool,
+}
+
+/// The size limit of the Recycle Bin of the volume holding `path`, however full it is now;
+/// `None` where that can't be told. Only Windows limits its bin.
+pub fn recycle_capacity(path: &Path) -> Option<Capacity> {
+    #[cfg(windows)]
+    {
+        drives::bin_capacity(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// Puts `paths` on the system clipboard as files, for another program to paste: moved if
 /// `cut`, else copied. Only Windows has a file clipboard to mirror to so far.
 #[cfg_attr(

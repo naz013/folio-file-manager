@@ -101,6 +101,22 @@ fn bin_volume_of(path: &std::path::Path) -> BinVolume {
     }
 }
 
+/// The size limit of the Recycle Bin of the volume holding `path`, however full it is.
+pub fn bin_capacity(path: &std::path::Path) -> Option<super::Capacity> {
+    let Placed::Volume(_, Some(root)) = volume_of(path) else {
+        return None;
+    };
+    let wide: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut total = 0u64;
+    // SAFETY: `wide` is NUL-terminated; the out-pointer refers to a live local.
+    unsafe { GetDiskFreeSpaceExW(PCWSTR(wide.as_ptr()), None, Some(&raw mut total), None) }.ok()?;
+    let setup = bin_setup(&wide)?;
+    Some(super::Capacity {
+        bytes: capacity(total, &setup)?,
+        by_policy: setup.size_policy_percent.is_some(),
+    })
+}
+
 /// How much more the bin of the volume mounted at `root` can take.
 fn bin_room_at(root: &str) -> Option<u64> {
     let wide: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();
@@ -338,17 +354,21 @@ struct BinSetup {
 /// How much more the bin can take, given the drive's size, its settings and what the bin
 /// already holds. `None`: it takes nothing, a delete is for good.
 fn room(total: u64, setup: &BinSetup, used: u64) -> Option<u64> {
+    Some(capacity(total, setup)?.saturating_sub(used))
+}
+
+/// The bin's size limit. `None`: it takes nothing.
+fn capacity(total: u64, setup: &BinSetup) -> Option<u64> {
     if total == 0 || setup.nuke_on_delete || setup.no_recycle_policy {
         return None;
     }
     // A policy beats the drive's own limit. With neither, the bin keeps to a share of the
     // drive; this guess is on the careful side of what Windows picks.
-    let capacity = match (setup.size_policy_percent, setup.max_mb) {
+    Some(match (setup.size_policy_percent, setup.max_mb) {
         (Some(percent), _) => total / 100 * percent.min(100),
         (None, Some(mb)) => mb.saturating_mul(1 << 20),
         (None, None) => total / 20,
-    };
-    Some(capacity.saturating_sub(used))
+    })
 }
 
 /// A DWORD from the current user's or the machine's registry: `Ok(None)` where it isn't set,

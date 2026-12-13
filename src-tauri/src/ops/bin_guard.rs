@@ -9,6 +9,8 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
+use crate::platform::Capacity;
+
 /// Whether `path` is inside an operating system's bin: Windows' `$Recycle.Bin`, or on other
 /// systems the freedesktop trash and macOS `.Trash`, `.Trashes`. (A folder called `.Trash`
 /// on a Windows drive is only a folder.)
@@ -172,7 +174,100 @@ pub struct Screened<'a> {
     pub no_bin: usize,
     /// A file or folder that does not fit in the room the bin has left.
     pub no_room: usize,
+    /// Those `no_room` items, for [`Screened::why_no_room`].
+    too_big: Vec<TooBig>,
     _room: Reservation<'a>,
+}
+
+/// An item held back for room, and how much its bin could still take.
+struct TooBig {
+    path: PathBuf,
+    left: u64,
+}
+
+impl Screened<'_> {
+    /// Says for the biggest item held back for room how big it is, what its bin can hold and
+    /// what to do. `None` if nothing was, or if that can't be told. It reads every held
+    /// folder through, so ask once the rest has been moved.
+    pub fn why_no_room(&self) -> Option<String> {
+        self.why_no_room_with(crate::platform::recycle_capacity)
+    }
+
+    fn why_no_room_with(&self, capacity_of: impl Fn(&Path) -> Option<Capacity>) -> Option<String> {
+        // The screen stopped counting once an item was too big; count the whole of each now.
+        // All of `u64` means something in it can't be read. The biggest is the one explained:
+        // if any item can never fit, it does not, and emptying the bin must not be advised.
+        let (size, TooBig { path, left }) = self
+            .too_big
+            .iter()
+            .map(|item| (size_up_to(&item.path, u64::MAX), item))
+            .filter(|(size, _)| *size < u64::MAX)
+            .min_by_key(|(size, _)| std::cmp::Reverse(*size))?;
+        let Capacity {
+            bytes: capacity,
+            by_policy,
+        } = capacity_of(path)?;
+        // No bigger than the room: it changed since the screen.
+        if size <= *left {
+            return None;
+        }
+        let name = path.file_name()?.to_string_lossy();
+        let others = match self.too_big.len() - 1 {
+            0 => String::new(),
+            n => format!(" (and {n} more)"),
+        };
+        // The size limit, in the MB that Windows asks for, that would let this item in.
+        let needed = capacity
+            .saturating_sub(*left)
+            .saturating_add(size)
+            .div_ceil(1 << 20);
+        let what = if size > capacity {
+            format!(
+                "\"{name}\"{others} is {}, more than the {} its drive's Recycle Bin can hold.",
+                readable(size),
+                readable(capacity),
+            )
+        } else {
+            format!(
+                "\"{name}\"{others} is {}, but its drive's Recycle Bin has only {} left of {}.",
+                readable(size),
+                readable(*left),
+                readable(capacity),
+            )
+        };
+        let empty = size <= capacity;
+        let how = match (by_policy, empty) {
+            (true, true) => {
+                "Empty the Recycle Bin. A policy on this computer sets its limit.".into()
+            }
+            (true, false) => "A policy on this computer sets that limit.".into(),
+            (false, true) => format!(
+                "Empty the Recycle Bin, or open its Properties and set Custom size for the \
+                 drive to at least {needed} MB."
+            ),
+            (false, false) => format!(
+                "To raise the limit, open the Recycle Bin's Properties, select the drive and \
+                 set Custom size to at least {needed} MB."
+            ),
+        };
+        Some(format!("{what} {how}"))
+    }
+}
+
+/// `bytes` in the decimal units the file list shows.
+fn readable(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1000 {
+        return format!("{bytes} B");
+    }
+    let mut unit = 0;
+    let mut scale = 1000_u64;
+    while unit < UNITS.len() - 1 && bytes / scale >= 1000 {
+        unit += 1;
+        scale *= 1000;
+    }
+    let tenths = bytes.saturating_add(scale / 20) / (scale / 10);
+    format!("{}.{} {}", tenths / 10, tenths % 10, UNITS[unit])
 }
 
 /// Keeps what the bin can take, setting its room aside until the result is dropped.
@@ -187,7 +282,8 @@ pub fn screen_with(
     room_of: impl Fn(&Path) -> Option<u64>,
 ) -> Screened<'_> {
     let mut go = Vec::new();
-    let (mut no_bin, mut no_room) = (0, 0);
+    let mut no_bin = 0;
+    let mut too_big = Vec::new();
     // The volume of each folder, and the room each volume's bin had when first asked
     // (`None`: no bin there).
     let mut folders: HashMap<PathBuf, Folder> = HashMap::new();
@@ -222,18 +318,31 @@ pub fn screen_with(
         let size = size_up_to(&path, room);
         let mut all = held.lock();
         let used = all.used_since(&key, back_then);
-        if size > room.saturating_sub(used) {
-            no_room += 1;
+        let left = room.saturating_sub(used);
+        if size > left {
+            too_big.push(TooBig { path, left });
             continue;
         }
         *all.held.entry(key.clone()).or_insert(0) += size;
         *reservation.taken.entry(key).or_insert(0) += size;
         go.push(path);
     }
+    // What is left once everything that goes has been counted, items after a held one too.
+    let all = held.lock();
+    for item in &mut too_big {
+        let folder = item.path.parent().map_or_default(Path::to_path_buf);
+        if let Some(here) = folders.get(&folder)
+            && let Some(&(Some(room), back_then)) = rooms.get(&here.key)
+        {
+            item.left = room.saturating_sub(all.used_since(&here.key, back_then));
+        }
+    }
+    drop(all);
     Screened {
         go,
         no_bin,
-        no_room,
+        no_room: too_big.len(),
+        too_big,
         _room: reservation,
     }
 }
@@ -416,6 +525,100 @@ mod tests {
         let got = screen_in(&held, vec![small.clone(), big, gone.clone()], Some(20));
         assert_eq!(got.go, vec![small, gone]);
         assert_eq!(got.no_room, 1);
+    }
+
+    #[test]
+    fn an_item_bigger_than_the_bin_is_told_the_limit_it_needs() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = dir.path().join("films");
+        std::fs::create_dir(&big).unwrap();
+        file(&big, "a", 1_500_000);
+        file(&big, "b", 1_500_000);
+        let held = Held::new();
+        let got = screen_in(&held, vec![big], Some(2_000_000));
+        let why = got.why_no_room_with(limit(2_000_000)).unwrap();
+        assert_eq!(
+            why,
+            "\"films\" is 3.0 MB, more than the 2.0 MB its drive's Recycle Bin can hold. \
+             To raise the limit, open the Recycle Bin's Properties, select the drive and \
+             set Custom size to at least 3 MB."
+        );
+    }
+
+    #[test]
+    fn an_item_too_big_for_what_is_left_is_told_to_empty_the_bin() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = file(dir.path(), "a", 3_000_000);
+        let b = file(dir.path(), "b", 3_000_000);
+        let held = Held::new();
+        let got = screen_in(&held, vec![a, b], Some(1_000_000));
+        let why = got.why_no_room_with(limit(5_000_000)).unwrap();
+        assert_eq!(
+            why,
+            "\"a\" (and 1 more) is 3.0 MB, but its drive's Recycle Bin has only 1.0 MB left \
+             of 5.0 MB. Empty the Recycle Bin, or open its Properties and set Custom size \
+             for the drive to at least 7 MB."
+        );
+    }
+
+    #[test]
+    fn nothing_is_explained_without_a_limit_or_an_item_held_for_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = file(dir.path(), "a", 60);
+        let held = Held::new();
+        let fits = screen_in(&held, vec![a.clone()], Some(100));
+        assert_eq!(fits.why_no_room_with(limit(100)), None);
+        drop(fits);
+        let too_big = screen_in(&held, vec![a], Some(10));
+        assert_eq!(too_big.why_no_room_with(|_| None), None);
+    }
+
+    #[test]
+    fn an_item_that_can_never_fit_is_the_one_explained() {
+        let dir = tempfile::tempdir().unwrap();
+        let smaller = file(dir.path(), "smaller", 3_000_000);
+        let huge = file(dir.path(), "huge", 6_000_000);
+        let held = Held::new();
+        let got = screen_in(&held, vec![smaller, huge], Some(1_000_000));
+        let why = got.why_no_room_with(limit(5_000_000)).unwrap();
+        assert!(why.starts_with("\"huge\" (and 1 more)"), "{why}");
+        assert!(!why.contains("Empty"), "{why}");
+    }
+
+    #[test]
+    fn a_policy_limit_is_not_said_to_be_raisable() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = file(dir.path(), "a", 60);
+        let held = Held::new();
+        let got = screen_in(&held, vec![a], Some(10));
+        let why = got
+            .why_no_room_with(|_| {
+                Some(Capacity {
+                    bytes: 10,
+                    by_policy: true,
+                })
+            })
+            .unwrap();
+        assert!(
+            why.contains("policy") && !why.contains("Custom size"),
+            "{why}"
+        );
+    }
+
+    fn limit(bytes: u64) -> impl Fn(&Path) -> Option<Capacity> {
+        move |_| {
+            Some(Capacity {
+                bytes,
+                by_policy: false,
+            })
+        }
+    }
+
+    #[test]
+    fn sizes_read_as_in_the_file_list() {
+        assert_eq!(readable(999), "999 B");
+        assert_eq!(readable(54_808_000_000), "54.8 GB");
+        assert_eq!(readable(1_000_000_000_000), "1.0 TB");
     }
 
     #[test]

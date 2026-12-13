@@ -631,7 +631,8 @@
   function notify(text: string, error = false) {
     toast = { text, error };
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (toast = null), error ? 5000 : 2500);
+    // A long error stays long enough to be read.
+    toastTimer = setTimeout(() => (toast = null), error ? Math.max(5000, text.length * 60) : 2500);
   }
 
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -1324,18 +1325,19 @@
 
   function reportDone(job: Job) {
     if (job.kind === "trash") {
-      const { count, leftAlone, unconfirmed, noRoom, noBin } = (job.result as {
+      const { count, leftAlone, unconfirmed, noRoom, noRoomWhy, noBin } = (job.result as {
         count: number;
         leftAlone: number;
         unconfirmed?: number;
         noRoom?: number;
+        noRoomWhy?: string | null;
         noBin?: number;
       } | null) ?? { count: 0, leftAlone: 0 };
       const note = leftAlone
         ? ` ${plural(leftAlone, "item")} changed before it could be deleted and was left alone.`
         : "";
       const full = noRoom
-        ? ` ${plural(noRoom, "item")} did not fit in the ${bin} and ${noRoom === 1 ? "was" : "were"} left alone: empty it and try again.`
+        ? ` ${plural(noRoom, "item")} did not fit in the ${bin} and ${noRoom === 1 ? "was" : "were"} left alone${noRoomWhy ? `. ${noRoomWhy}` : ": too big for the room it has, or its size could not be read."}`
         : "";
       // Never deleted for good in its place: Folio leaves alone what is on a drive with no
       // Recycle Bin (network, removable, or set to delete at once), and what is in one already.

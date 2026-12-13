@@ -665,6 +665,8 @@ fn submit_trash(
         for _ in &steps {
             ops::progress::add_item();
         }
+        // Reads the held folders through, so only the message waits for it.
+        let no_room_why = screened.why_no_room();
         // On Windows an item that left its place with no Recycle Bin entry to restore may
         // have been deleted for good (a bin set to delete at once, or one that overflowed);
         // it is not counted as moved, and an error says so too.
@@ -681,6 +683,7 @@ fn submit_trash(
                 "count": steps.len() - unconfirmed,
                 "leftAlone": left_alone,
                 "noRoom": no_room,
+                "noRoomWhy": no_room_why,
                 "noBin": no_bin,
                 "unconfirmed": unconfirmed,
             })),
