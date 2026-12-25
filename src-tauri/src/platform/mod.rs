@@ -111,11 +111,12 @@ pub fn open_terminal(dir: &Path) -> Result<(), String> {
     }
 }
 
-/// A drive's root, capacity and free space in bytes.
+/// A drive's root, capacity, free space in bytes, and whether it can be ejected.
 pub struct DriveInfo {
     pub path: String,
     pub total: u64,
     pub free: u64,
+    pub ejectable: bool,
 }
 
 /// The drives the space breakdown can scan. Elsewhere there is one root, `/`.
@@ -128,6 +129,7 @@ pub fn list_drives() -> Vec<DriveInfo> {
                 path: d.path,
                 total: d.total,
                 free: d.free,
+                ejectable: d.ejectable,
             })
             .collect()
     }
@@ -137,7 +139,65 @@ pub fn list_drives() -> Vec<DriveInfo> {
             path: "/".into(),
             total: 0,
             free: 0,
+            ejectable: false,
         }]
+    }
+}
+
+/// Safely ejects or unmounts a removable volume.
+pub fn eject_drive(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        drives::eject(path)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("diskutil")
+            .arg("eject")
+            .arg(path)
+            .output()
+            .map_err(|e| format!("Could not run diskutil: {e}"))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            Err(if msg.is_empty() {
+                "Could not eject volume".into()
+            } else {
+                msg
+            })
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let gio = std::process::Command::new("gio")
+            .args(["mount", "-u"])
+            .arg(path)
+            .output();
+        if let Ok(out) = gio
+            && out.status.success()
+        {
+            return Ok(());
+        }
+        let out = std::process::Command::new("umount")
+            .arg(path)
+            .output()
+            .map_err(|e| format!("Could not unmount volume: {e}"))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            Err(if msg.is_empty() {
+                "Volume is busy or could not be unmounted".into()
+            } else {
+                msg
+            })
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    {
+        let _ = path;
+        Err("Ejecting drives is not supported on this platform".into())
     }
 }
 

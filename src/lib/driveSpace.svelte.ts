@@ -13,7 +13,13 @@ let applied = 0;
 function sameDrives(a: Drive[], b: Drive[]): boolean {
   return (
     a.length === b.length &&
-    a.every((d, i) => d.path === b[i].path && d.total === b[i].total && d.free === b[i].free)
+    a.every(
+      (d, i) =>
+        d.path === b[i].path &&
+        d.total === b[i].total &&
+        d.free === b[i].free &&
+        d.ejectable === b[i].ejectable,
+    )
   );
 }
 

@@ -78,6 +78,7 @@
       '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H7l-3 9V7z"/><path d="M4 19l3-9h14l-3 9H4z"/>',
     gitBranch:
       '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 8.5a6 6 0 0 1-6 6H6"/>',
+    eject: '<path d="M12 5l7 9H5l7-9zM5 18h14"/>',
   } as const;
 
   export type IconName = keyof typeof paths;

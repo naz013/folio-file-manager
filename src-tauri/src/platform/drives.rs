@@ -1,14 +1,17 @@
 //! The fixed and removable drives, for the space breakdown's drive picker.
 
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HANDLE};
 use windows::Win32::Storage::FileSystem::{
-    FILE_FLAG_BACKUP_SEMANTICS, GETFINALPATHNAMEBYHANDLE_FLAGS, GetDiskFreeSpaceExW, GetDriveTypeW,
-    GetFinalPathNameByHandleW, GetLogicalDrives, GetVolumeNameForVolumeMountPointW,
-    GetVolumePathNamesForVolumeNameW, QueryDosDeviceW, VOLUME_NAME_DOS, VOLUME_NAME_GUID,
+    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_BACKUP_SEMANTICS, FILE_GENERIC_READ,
+    FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE, GETFINALPATHNAMEBYHANDLE_FLAGS,
+    GetDiskFreeSpaceExW, GetDriveTypeW, GetFinalPathNameByHandleW, GetLogicalDrives,
+    GetVolumeNameForVolumeMountPointW, GetVolumePathNamesForVolumeNameW, OPEN_EXISTING,
+    QueryDosDeviceW, VOLUME_NAME_DOS, VOLUME_NAME_GUID,
 };
 use windows::Win32::System::Diagnostics::Debug::{
     SEM_FAILCRITICALERRORS, SetErrorMode, SetThreadErrorMode, THREAD_ERROR_MODE,
 };
+use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW,
 };
@@ -19,11 +22,12 @@ use windows::core::{PCWSTR, w};
 const REMOVABLE: u32 = 2;
 const FIXED: u32 = 3;
 
-/// A drive's root with its capacity and free space, in bytes.
+/// A drive's root with its capacity, free space (in bytes), and whether it is removable.
 pub struct Drive {
     pub path: String,
     pub total: u64,
     pub free: u64,
+    pub ejectable: bool,
 }
 
 /// How much more the Recycle Bin of the fixed drive with this letter can take, in bytes, or
@@ -459,9 +463,126 @@ fn list_drives() -> Vec<Drive> {
                 )
             };
             // An empty card reader has no size: not worth listing.
-            (ok.is_ok() && total > 0).then_some(Drive { path, total, free })
+            (ok.is_ok() && total > 0).then_some(Drive {
+                path,
+                total,
+                free,
+                ejectable: kind == REMOVABLE,
+            })
         })
         .collect()
+}
+
+/// RAII wrapper for a Win32 volume `HANDLE` so every exit path closes it.
+struct VolumeHandle(HANDLE);
+
+impl Drop for VolumeHandle {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is an owned handle opened by `CreateFileW` and closed once here.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// Safely locks, dismounts, and ejects a removable Windows volume (e.g. `E:\`).
+pub fn eject(path: &std::path::Path) -> Result<(), String> {
+    const FSCTL_LOCK_VOLUME: u32 = 0x0009_0018;
+    const FSCTL_DISMOUNT_VOLUME: u32 = 0x0009_0020;
+    const IOCTL_STORAGE_MEDIA_REMOVAL: u32 = 0x002D_4804;
+    const IOCTL_STORAGE_EJECT_MEDIA: u32 = 0x002D_4808;
+
+    let letter = lexical_letter(path)
+        .ok_or_else(|| format!("Cannot eject \"{}\": not a drive letter", path.display()))?
+        .to_ascii_uppercase();
+    let root: Vec<u16> = format!("{letter}:\\")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: `root` is NUL-terminated and outlives the call.
+    if unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } != REMOVABLE {
+        return Err(format!("Drive {letter}: is not removable"));
+    }
+
+    let device: Vec<u16> = format!("\\\\.\\{letter}:")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: `device` is NUL-terminated and outlives the call.
+    let raw = unsafe {
+        CreateFileW(
+            PCWSTR(device.as_ptr()),
+            (FILE_GENERIC_READ | FILE_GENERIC_WRITE).0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            None,
+        )
+    }
+    .map_err(|e| format!("Could not access drive {letter}: ({e})"))?;
+    let handle = VolumeHandle(raw);
+
+    let mut returned = 0u32;
+    // SAFETY: `handle.0` is a valid open volume handle; `returned` is a live local.
+    unsafe {
+        DeviceIoControl(
+            handle.0,
+            FSCTL_LOCK_VOLUME,
+            None,
+            0,
+            None,
+            0,
+            Some(&raw mut returned),
+            None,
+        )
+    }
+    .map_err(|_| format!("Drive {letter}: is in use by another program"))?;
+
+    // SAFETY: `handle.0` is locked and valid; `returned` is a live local.
+    unsafe {
+        DeviceIoControl(
+            handle.0,
+            FSCTL_DISMOUNT_VOLUME,
+            None,
+            0,
+            None,
+            0,
+            Some(&raw mut returned),
+            None,
+        )
+    }
+    .map_err(|e| format!("Could not dismount drive {letter}: ({e})"))?;
+
+    let allow_removal: u8 = 0;
+    // SAFETY: `allow_removal` is a 1-byte `PREVENT_MEDIA_REMOVAL` buffer (FALSE) valid for the call.
+    let _ = unsafe {
+        DeviceIoControl(
+            handle.0,
+            IOCTL_STORAGE_MEDIA_REMOVAL,
+            Some((&raw const allow_removal).cast()),
+            1,
+            None,
+            0,
+            Some(&raw mut returned),
+            None,
+        )
+    };
+
+    // SAFETY: `handle.0` is valid; `returned` is a live local.
+    unsafe {
+        DeviceIoControl(
+            handle.0,
+            IOCTL_STORAGE_EJECT_MEDIA,
+            None,
+            0,
+            None,
+            0,
+            Some(&raw mut returned),
+            None,
+        )
+    }
+    .map_err(|e| format!("Could not eject drive {letter}: ({e})"))?;
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -644,5 +765,11 @@ mod tests {
         }
         // A fixed drive is not a share. The system drive is always there on Windows.
         assert!(!is_network(Path::new("C:\\Windows")));
+    }
+
+    #[test]
+    fn eject_refuses_fixed_system_drive_and_non_drive_paths() {
+        assert!(eject(std::path::Path::new("C:\\")).is_err());
+        assert!(eject(std::path::Path::new("\\\\server\\share")).is_err());
     }
 }

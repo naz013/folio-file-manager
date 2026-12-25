@@ -2278,12 +2278,13 @@ pub fn cleanup_trash_temp(
     })
 }
 
-/// A drive with its capacity and free space.
+/// A drive with its capacity, free space, and whether it can be ejected.
 #[derive(Serialize)]
 pub struct Drive {
     path: String,
     total: u64,
     free: u64,
+    ejectable: bool,
 }
 
 #[tauri::command(async)]
@@ -2294,8 +2295,14 @@ pub fn list_drives() -> Vec<Drive> {
             path: d.path,
             total: d.total,
             free: d.free,
+            ejectable: d.ejectable,
         })
         .collect()
+}
+
+#[tauri::command]
+pub async fn eject_drive(path: String) -> CmdResult<()> {
+    blocking(move || crate::platform::eject_drive(std::path::Path::new(&path))).await
 }
 
 /// Bytes per category in a scanned folder, in the order of [`crate::scan::CATEGORIES`].

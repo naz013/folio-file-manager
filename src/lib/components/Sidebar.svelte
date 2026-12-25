@@ -73,6 +73,7 @@
     onpindrag,
     onfavmenu,
     ondrivemenu,
+    oneject,
     ontagmenu,
     onbinmenu,
   }: {
@@ -129,6 +130,8 @@
     onfavmenu?: (path: string, e: MouseEvent) => void;
     /** Right-click on a drive. */
     ondrivemenu?: (path: string, e: MouseEvent) => void;
+    /** Click the eject button on a removable drive. */
+    oneject?: (path: string) => void;
     /** Right-click on a tag. */
     ontagmenu?: (tag: Tag, e: MouseEvent) => void;
     /** Right-click on the Recycle Bin / Trash item. */
@@ -249,33 +252,46 @@
           {#each drives as drive (drive.path)}
             {@const used = drive.total > 0 ? (drive.total - drive.free) / drive.total : 0}
             {@const letter = drive.path.slice(0, 2)}
-            <button
-              class="item drive"
-              class:selected={trimEnd(drive.path) === trimEnd(current)}
-              aria-current={trimEnd(drive.path) === trimEnd(current) ? "page" : undefined}
-              class:drop={dropTarget === drive.path}
-              class:springing={springPath === drive.path}
-              style:--spring-ms="{springMs}ms"
-              data-drop-path={drive.path}
-              title="{letter} · {formatSize(drive.free)} free of {formatSize(drive.total)}"
-              onclick={() => onnavigate(drive.path)}
-              onmousedown={(e) => e.button === 1 && e.preventDefault()}
-              onauxclick={(e) => e.button === 1 && onopentab(drive.path)}
-              oncontextmenu={(e) => {
-                if (!ondrivemenu) return;
-                e.preventDefault();
-                ondrivemenu(drive.path, e);
-              }}
-            >
-              <span class="icon"><Icon name="hardDrive" /></span>
-              <span class="drive-info">
-                <span class="drive-name">{letter}</span>
-                <span class="usage" class:full={used >= NEARLY_FULL}>
-                  <span class="fill" style:width="{Math.round(used * 100)}%"></span>
+            <div class="drive-row" class:ejectable={drive.ejectable && !!oneject}>
+              <button
+                class="item drive"
+                class:selected={trimEnd(drive.path) === trimEnd(current)}
+                aria-current={trimEnd(drive.path) === trimEnd(current) ? "page" : undefined}
+                class:drop={dropTarget === drive.path}
+                class:springing={springPath === drive.path}
+                style:--spring-ms="{springMs}ms"
+                data-drop-path={drive.path}
+                title="{letter} · {formatSize(drive.free)} free of {formatSize(drive.total)}"
+                onclick={() => onnavigate(drive.path)}
+                onmousedown={(e) => e.button === 1 && e.preventDefault()}
+                onauxclick={(e) => e.button === 1 && onopentab(drive.path)}
+                oncontextmenu={(e) => {
+                  if (!ondrivemenu) return;
+                  e.preventDefault();
+                  ondrivemenu(drive.path, e);
+                }}
+              >
+                <span class="icon"><Icon name="hardDrive" /></span>
+                <span class="drive-info">
+                  <span class="drive-name">{letter}</span>
+                  <span class="usage" class:full={used >= NEARLY_FULL}>
+                    <span class="fill" style:width="{Math.round(used * 100)}%"></span>
+                  </span>
+                  <span class="free">{formatSize(drive.free)} free</span>
                 </span>
-                <span class="free">{formatSize(drive.free)} free</span>
-              </span>
-            </button>
+              </button>
+              {#if drive.ejectable && oneject}
+                <button
+                  type="button"
+                  class="eject-btn"
+                  aria-label="Eject {letter}"
+                  title="Safely eject {letter}"
+                  onclick={() => oneject(drive.path)}
+                >
+                  <Icon name="eject" size={13} />
+                </button>
+              {/if}
+            </div>
           {/each}
         </div>
       {/if}
@@ -560,9 +576,50 @@
     outline-offset: -2px;
   }
 
+  .drive-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
   .drive {
     height: auto;
     padding-block: var(--space-sm);
+  }
+
+  .eject-btn {
+    position: absolute;
+    right: var(--space-xs);
+    top: var(--space-xs);
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    opacity: 0;
+    transition:
+      opacity var(--duration-fast) var(--ease-standard),
+      background var(--duration-fast) var(--ease-standard);
+  }
+
+  .drive-row:hover .eject-btn,
+  .drive-row:focus-within .eject-btn {
+    opacity: 1;
+  }
+
+  .drive-row.ejectable:hover .free,
+  .drive-row.ejectable:focus-within .free {
+    opacity: 0;
+  }
+
+  .eject-btn:hover {
+    background: var(--bg-control);
+    color: var(--text-primary);
+  }
+
+  .eject-btn:active {
+    background: var(--bg-pressed);
   }
 
   .drive-info {

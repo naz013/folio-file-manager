@@ -385,8 +385,10 @@ export interface Drive {
   path: string;
   total: number;
   free: number;
+  ejectable: boolean;
 }
 export const listDrives = () => invoke<Drive[]>("list_drives");
+export const ejectDrive = (path: string) => invoke<void>("eject_drive", { path });
 /** Bytes per category in a scanned folder: Documents, Images, Video, Audio, Archives, Apps, Other. */
 export const scanCategories = (dir: string) => invoke<number[]>("scan_categories", { dir });
 export const SCAN_CATEGORIES = [

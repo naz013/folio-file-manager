@@ -8,6 +8,7 @@
     copyPaths,
     createFile,
     createFolder,
+    ejectDrive,
     openTerminal,
     findConflicts,
     compareConflicts,
@@ -3124,7 +3125,37 @@
     );
   }
 
+  async function ejectVolume(drivePath: string) {
+    const prefix = drivePath.replace(/[\\/]+$/, "").toLowerCase();
+    const isOnDrive = (p: string) => {
+      const lower = p.toLowerCase();
+      return lower === prefix || lower.startsWith(`${prefix}\\`) || lower.startsWith(`${prefix}/`);
+    };
+    const fallback = startPath(home);
+    // Close extra tabs pointing at this drive, and move the remaining active tab off it
+    // so Folio releases directory watchers before the OS dismounts the volume.
+    for (let i = tabs.length - 1; i >= 0; i--) {
+      if (tabs.length > 1 && isOnDrive(tabs[i].path)) {
+        closeTab(i);
+      }
+    }
+    if (isOnDrive(path)) {
+      await navigate(fallback);
+    }
+    if (settings.dualPane && isOnDrive(settings.secondPath)) {
+      await sidePane?.navigate(fallback);
+    }
+    try {
+      await ejectDrive(drivePath);
+      driveSpaceChanged();
+      notify(`Safely ejected ${drivePath.slice(0, 2)}`);
+    } catch (e) {
+      notify(String(e), true);
+    }
+  }
+
   function openDriveMenu(drivePath: string, e: MouseEvent) {
+    const ejectable = driveSpace.drives.find((d) => d.path === drivePath)?.ejectable === true;
     openMenu(
       [
         { label: "Open in new tab", icon: "plus", run: () => openTab(drivePath, true) },
@@ -3138,6 +3169,12 @@
           },
         },
         { label: "Copy path", icon: "link", run: () => copyAsText([drivePath], "path") },
+        ...(ejectable
+          ? [
+              "separator" as const,
+              { label: "Eject", icon: "eject" as const, run: () => ejectVolume(drivePath) },
+            ]
+          : []),
       ],
       e.clientX,
       e.clientY,
@@ -4268,6 +4305,7 @@
     }}
     onfavmenu={openFavoriteMenu}
     ondrivemenu={openDriveMenu}
+    oneject={ejectVolume}
     ontagmenu={openTagMenu}
     onbinmenu={openBinMenu}
   />
