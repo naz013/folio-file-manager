@@ -73,6 +73,9 @@
     checkSquare:
       '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8.5 12.5l2.5 2.5 5-5"/>',
     compare: '<path d="M7 4v16M17 4v16M3 8l4-4 4 4M13 16l4 4 4-4"/>',
+    sort: '<path d="M4 7h12M4 12h8M4 17h4M17 7v11M14 15l3 3 3-3"/>',
+    folderOpen:
+      '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H7l-3 9V7z"/><path d="M4 19l3-9h14l-3 9H4z"/>',
   } as const;
 
   export type IconName = keyof typeof paths;

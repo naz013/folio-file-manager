@@ -979,26 +979,30 @@ fn resolve_existing(path: &Path) -> PathBuf {
     }
 }
 
-/// A folder whose contents a sync provider keeps in the cloud until they are opened.
+/// Whether `meta` belongs to a cloud-only placeholder (`OneDrive` Files On-Demand) that
+/// reading or copying would silently download.
 #[cfg(windows)]
-fn is_cloud_only(entry: &fs::DirEntry) -> bool {
+fn is_cloud_only_meta(m: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000;
     const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x4_0000;
     const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
-    // The attributes come with the listing; nothing is opened.
-    entry.metadata().is_ok_and(|m| {
-        m.file_attributes()
-            & (FILE_ATTRIBUTE_OFFLINE
-                | FILE_ATTRIBUTE_RECALL_ON_OPEN
-                | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
-            != 0
-    })
+    m.file_attributes()
+        & (FILE_ATTRIBUTE_OFFLINE
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+        != 0
 }
 
 #[cfg(not(windows))]
-fn is_cloud_only(_entry: &fs::DirEntry) -> bool {
+fn is_cloud_only_meta(_m: &fs::Metadata) -> bool {
     false
+}
+
+/// A folder whose contents a sync provider keeps in the cloud until they are opened.
+fn is_cloud_only(entry: &fs::DirEntry) -> bool {
+    // The attributes come with the listing; nothing is opened.
+    entry.metadata().is_ok_and(|m| is_cloud_only_meta(&m))
 }
 
 /// Where a replacement for the link `at` is made before it is swapped in.
@@ -1041,7 +1045,14 @@ fn build_tree(
     name: &str,
     obs: &mut dyn Observe,
 ) -> io::Result<Option<PathBuf>> {
-    let kind = fs::symlink_metadata(src)?.file_type();
+    let meta = fs::symlink_metadata(src)?;
+    if is_cloud_only_meta(&meta) {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            "This item is only in the cloud; download it before copying",
+        ));
+    }
+    let kind = meta.file_type();
     if kind.is_symlink() {
         // Created under its real name: a link has no contents to leave half-built
         // (a junction is an empty folder for the instant before its reparse data).
@@ -1168,7 +1179,14 @@ fn copy_contents(src: &Path, dst: &Path, obs: &mut dyn Observe) -> io::Result<()
 /// link to elsewhere can't pull in data from outside the selection. A folder is created
 /// empty and returned for the caller to fill.
 fn copy_entry(src: &Path, dst: &Path, obs: &mut dyn Observe) -> io::Result<Option<Frame>> {
-    let kind = fs::symlink_metadata(src)?.file_type();
+    let meta = fs::symlink_metadata(src)?;
+    if is_cloud_only_meta(&meta) {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            "This item is only in the cloud; download it before copying",
+        ));
+    }
+    let kind = meta.file_type();
     if kind.is_symlink() {
         // Read once: the recorded target is what was recreated.
         let Some(target) = read_link_or_skip(src, obs.skipped())? else {

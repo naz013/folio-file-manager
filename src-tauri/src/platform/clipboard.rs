@@ -159,8 +159,24 @@ pub fn write_files(paths: &[PathBuf], cut: bool) -> Result<(), String> {
         DROPEFFECT_COPY
     };
     put(effect_format(), &effect.to_le_bytes())?;
+    // Record the final sequence number after all SetClipboardData calls (which increment it
+    // on Windows) while the clipboard is still held, so has_files/take_files ignore our own write.
+    // SAFETY: a plain query, made while the clipboard is held so no one can write in between.
+    OWN.store(unsafe { GetClipboardSequenceNumber() }, Ordering::Relaxed);
     drop(open);
     Ok(())
+}
+
+/// Whether another program has put files on the system clipboard since the last look.
+/// Does not open or consume the clipboard.
+pub fn has_files() -> bool {
+    // SAFETY: a plain query; does not open the clipboard.
+    if unsafe { IsClipboardFormatAvailable(CF_HDROP) }.is_err() {
+        return false;
+    }
+    // SAFETY: a plain query.
+    let seq = unsafe { GetClipboardSequenceNumber() };
+    seq != OWN.load(Ordering::Relaxed) && seq != SEEN.load(Ordering::Relaxed)
 }
 
 /// Files that someone else (Explorer, usually) put on the clipboard since the last look, as

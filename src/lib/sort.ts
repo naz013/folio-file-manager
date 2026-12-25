@@ -1,6 +1,6 @@
 import type { Entry } from "$lib/api/fs";
 
-export type SortKey = "name" | "modified" | "size";
+export type SortKey = "name" | "modified" | "size" | "kind";
 export interface SortState {
   key: SortKey;
   desc: boolean;
@@ -18,7 +18,8 @@ export function formatSort(sort: SortState): string {
 export function parseSort(value: string | undefined): SortState {
   if (!value) return { ...DEFAULT_SORT };
   const [key, dir] = value.split(":");
-  if (key !== "name" && key !== "modified" && key !== "size") return { ...DEFAULT_SORT };
+  if (key !== "name" && key !== "modified" && key !== "size" && key !== "kind")
+    return { ...DEFAULT_SORT };
   if (dir !== "asc" && dir !== "desc") return { ...DEFAULT_SORT };
   return { key, desc: dir === "desc" };
 }
@@ -28,6 +29,12 @@ export const SORT_HEADERS: [SortKey, string][] = [
   ["modified", "Date modified"],
   ["size", "Size"],
 ];
+
+/** Lower-cased extension of a filename (without the dot), or "" if it has none. */
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+}
 
 /** How a folder is named in the size cache: lower case, one kind of slash, none at the end. */
 export const sizeKey = (path: string) =>
@@ -62,6 +69,7 @@ export function sortEntries(
   }
   const value = (e: Entry): number | string => {
     if (key === "modified") return e.modified ?? 0;
+    if (key === "kind") return e.isDir ? "" : extensionOf(e.name);
     return e.isDir ? (folderSize(e.path) ?? -1) : e.size;
   };
   const sign = desc ? -1 : 1;
@@ -70,7 +78,10 @@ export function sortEntries(
     .sort((a, b) => {
       if (a.e.isDir !== b.e.isDir) return a.e.isDir ? -1 : 1;
       const order = a.v < b.v ? -1 : a.v > b.v ? 1 : 0;
-      return order * sign || collator.compare(a.e.name, b.e.name);
+      // Normal listings already arrive sorted by name, and Array.prototype.sort is stable,
+      // so ties preserve name order without O(N log N) ICU collator calls on low-cardinality keys.
+      if (order !== 0) return order * sign;
+      return listed ? 0 : collator.compare(a.e.name, b.e.name);
     })
     .map(({ e }) => e);
 }

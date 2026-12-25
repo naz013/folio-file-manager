@@ -217,6 +217,18 @@ pub fn clipboard_write_files(paths: &[std::path::PathBuf], cut: bool) -> Result<
     }
 }
 
+/// Whether another program has unconsumed files on the system clipboard.
+pub fn clipboard_has_files() -> bool {
+    #[cfg(windows)]
+    {
+        clipboard::has_files()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// Files another program put on the system clipboard since the last look, as (paths,
 /// whether they were cut). What Folio wrote itself is never returned, and neither is the
 /// same clipboard twice.

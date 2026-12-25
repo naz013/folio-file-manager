@@ -6,6 +6,7 @@ import type { ArchiveListing } from "$lib/archive";
 import type { CompareRow } from "$lib/compare";
 import { binName } from "$lib/shortcuts";
 import type { ImageInfo } from "$lib/imageinfo";
+import { joinPath, parentOf, pathSegments, separatorOf } from "$lib/paths";
 
 /** A directory entry (decoded from `fs::Entry` in src-tauri/src/fs/mod.rs). */
 export interface Entry {
@@ -433,6 +434,8 @@ export const updateRestart = () => invoke<void>("update_restart");
 /** Puts the latest cut or copy on the system clipboard, so Explorer can paste it too. */
 export const clipboardMirror = (paths: string[], cut: boolean) =>
   invoke<void>("clipboard_mirror", { paths, cut });
+/** Whether another program has unconsumed files on the system clipboard. */
+export const clipboardHasFiles = () => invoke<boolean>("clipboard_has_files");
 /** Files cut or copied in another program since the last look, if any. */
 export const clipboardTake = () => invoke<[string[], boolean] | null>("clipboard_take");
 
@@ -779,31 +782,7 @@ export const workspaceResolve = (id: number, fallback: string) =>
 export const onWorkspacesChanged = (cb: () => void): Promise<UnlistenFn> =>
   listen("workspaces-changed", () => cb());
 
-export function separatorOf(path: string): string {
-  return path.includes("\\") ? "\\" : "/";
-}
-
-export function joinPath(base: string, name: string): string {
-  const sep = separatorOf(base);
-  return base.endsWith(sep) ? base + name : base + sep + name;
-}
-
-export function parentOf(path: string): string | null {
-  const segs = pathSegments(path);
-  return segs.length > 1 ? segs[segs.length - 2].path : null;
-}
-
-export function pathSegments(path: string): { name: string; path: string }[] {
-  const sep = separatorOf(path);
-  const parts = path.split(sep).filter(Boolean);
-  const absolute = path.startsWith("/");
-  return parts.map((name, i) => {
-    let p = parts.slice(0, i + 1).join(sep);
-    if (absolute) p = "/" + p;
-    else if (i === 0) p += sep; // "C:" -> "C:\"
-    return { name, path: p };
-  });
-}
+export { joinPath, parentOf, pathSegments, separatorOf };
 
 /** What a recursive search looks for (see `search::Query` in src-tauri/src/search.rs). */
 export interface SearchQuery {

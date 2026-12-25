@@ -65,6 +65,14 @@ export const SHORTCUTS = [
     chords: [{ key: "c", ctrl: true, shift: false }],
   },
   {
+    id: "duplicate",
+    scope: "files",
+    group: "Files",
+    keys: "Ctrl+D",
+    does: "Duplicate",
+    chords: [{ key: "d", ctrl: true, shift: false }],
+  },
+  {
     id: "copyPath",
     scope: "files",
     group: "Files",

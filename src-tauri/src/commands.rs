@@ -1297,6 +1297,12 @@ pub fn clipboard_mirror(paths: Vec<String>, cut: bool) -> CmdResult<()> {
     crate::platform::clipboard_write_files(&self::paths(paths), cut)
 }
 
+/// Whether another program has unconsumed files on the system clipboard.
+#[tauri::command(async)]
+pub fn clipboard_has_files() -> bool {
+    crate::platform::clipboard_has_files()
+}
+
 /// Files cut or copied in another program since the last look: (paths, cut).
 #[tauri::command(async)]
 pub fn clipboard_take() -> Option<(Vec<String>, bool)> {

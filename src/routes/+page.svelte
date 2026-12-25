@@ -18,6 +18,7 @@
     tagRecolor,
     tagList,
     clipboardMirror,
+    clipboardHasFiles,
     onScanDone,
     scanChildren,
     scanRunning,
@@ -606,6 +607,15 @@
         key,
         desc: tab.sort.key === key ? !tab.sort.desc : key === "modified" || key === "size",
       };
+    });
+  }
+
+  /** Sets an explicit sort key and direction, keeping the cursor on the same item. */
+  function setSort(key: SortKey, desc: boolean) {
+    const tab = tabs[active];
+    if (!tab) return;
+    keepCursor(() => {
+      tab.sort = { key, desc };
     });
   }
 
@@ -2782,6 +2792,13 @@
 
   /** Folio's own menu, while one is open. */
   let menu = $state<{ items: MenuItem[]; x: number; y: number } | null>(null);
+  /** Bumped on every menu open or close so async clipboard checks never overwrite a newer menu. */
+  let menuGen = 0;
+
+  function closeMenu() {
+    menuGen++;
+    menu = null;
+  }
 
   /** The OS menu for `paths`: everything the shell offers, e.g. "Open with". */
   function nativeMenu(paths: string[], extended = false) {
@@ -2792,7 +2809,65 @@
     if (!selection.has(visible[index].path)) selectOnly(index);
     // Shift+right-click goes straight to the OS menu, as in Explorer.
     if (e.shiftKey) nativeMenu([...selection], true);
-    else menu = { items: itemMenu(), x: e.clientX, y: e.clientY };
+    else {
+      menuGen++;
+      menu = { items: itemMenu(), x: e.clientX, y: e.clientY };
+    }
+  }
+
+  /** Clones selected files/folders in-place via the operations queue (auto-numbered, undoable). */
+  async function duplicateSelection() {
+    const picked = selected();
+    if (!picked.length) return;
+    // Skip items whose ancestor folder is also selected (possible in Tag/Smart/Search views).
+    const dirs = picked.filter((e) => e.isDir).map((e) => e.path);
+    const top = picked.filter((e) => !dirs.some((d) => d !== e.path && isInside(e.path, d)));
+    const byParent: Record<string, string[]> = Object.create(null);
+    for (const item of top) {
+      const parent = parentOf(item.path);
+      if (!parent) continue;
+      (byParent[parent] ??= []).push(item.path);
+    }
+    for (const [parent, paths] of Object.entries(byParent)) {
+      await transfer(paths, parent, true);
+    }
+  }
+
+  /** Opens an item's containing folder and selects/scrolls to it (used from search, tags, smart folders). */
+  async function revealInFolder(itemPath: string) {
+    const parent = parentOf(itemPath);
+    if (!parent) return;
+    const opened = parent !== path ? await navigate(parent) : await load(parent);
+    if (!opened) return;
+    await tick();
+    const idx = visible.findIndex((e) => e.path === itemPath);
+    if (idx >= 0) {
+      selectOnly(idx);
+      fileView?.scrollToIndex(idx);
+      fileView?.focusList();
+    }
+  }
+
+  /** Opens a folder in the second pane, showing the second pane if it is hidden. */
+  function openInOtherPane(folderPath: string) {
+    updateSettings({ dualPane: true, secondPath: folderPath });
+  }
+
+  /** Opens the folder background menu synchronously, then enables Paste if the OS clipboard has files. */
+  function openBackgroundMenu(x: number, y: number) {
+    const gen = ++menuGen;
+    const target = path;
+    const shelfReady = shelf.some((i) => i.exists);
+    menu = { items: backgroundMenu(shelfReady), x, y };
+    if (!shelfReady) {
+      clipboardHasFiles()
+        .then((hasFiles) => {
+          if (gen === menuGen && menu && !noFolder && path === target && hasFiles) {
+            menu = { items: backgroundMenu(true), x, y };
+          }
+        })
+        .catch(() => {});
+    }
   }
 
   function backgroundContextMenu(e: MouseEvent) {
@@ -2800,8 +2875,11 @@
     anchor = cursor = -1;
     // A tag's items are in many folders: there is no folder to act on.
     if (noFolder) return;
-    if (e.shiftKey) nativeMenu([path], true);
-    else menu = { items: backgroundMenu(), x: e.clientX, y: e.clientY };
+    if (e.shiftKey) {
+      nativeMenu([path], true);
+      return;
+    }
+    openBackgroundMenu(e.clientX, e.clientY);
   }
 
   function colorTagDots() {
@@ -2847,6 +2925,11 @@
                     run: () => openTab(one.path, true),
                   },
                   {
+                    label: "Open in other pane",
+                    icon: "dualPane" as const,
+                    run: () => openInOtherPane(one.path),
+                  },
+                  {
                     label: "Open in terminal",
                     icon: "terminal" as const,
                     run: () => terminalIn(one.path),
@@ -2870,16 +2953,44 @@
                       },
                 ]
               : []),
+            ...(resultView || search
+              ? [
+                  {
+                    label: "Reveal in folder",
+                    icon: "folderOpen" as const,
+                    run: () => revealInFolder(one.path),
+                  },
+                ]
+              : []),
             "separator" as const,
           ]
         : []),
       { label: "Cut", icon: "scissors", hint: hintFor("cut"), run: cutSelection },
       { label: "Copy", icon: "copy", hint: hintFor("copy"), run: copySelection },
       {
-        label: "Copy path",
+        label: "Duplicate",
+        icon: "copy",
+        hint: hintFor("duplicate"),
+        run: duplicateSelection,
+      },
+      {
+        label: "Copy as…",
         icon: "link",
-        hint: hintFor("copyPath"),
-        run: () => copyAsText(activePaths(), "path"),
+        submenu: [
+          {
+            label: "Copy path",
+            hint: hintFor("copyPath"),
+            run: () => copyAsText(activePaths(), "path"),
+          },
+          {
+            label: "Copy name",
+            run: () => copyAsText(activePaths(), "name"),
+          },
+          {
+            label: "Copy parent path",
+            run: () => copyAsText(activePaths(), "parent"),
+          },
+        ],
       },
       ...(one && !one.isDir
         ? [{ label: "Copy SHA-256", icon: "hash" as const, run: () => copySha256(one.path) }]
@@ -2915,6 +3026,12 @@
         ? [{ label: "Image tools…", icon: "image" as const, run: () => (imageTools = one) }]
         : []),
       {
+        label: "Inspect",
+        icon: "panelRight",
+        hint: hintFor("inspector"),
+        run: () => updateSettings({ showInspector: true }),
+      },
+      {
         label: `Move to ${bin}`,
         icon: "trash",
         hint: hintFor("trash"),
@@ -2927,12 +3044,73 @@
     ];
   }
 
-  function backgroundMenu(): MenuItem[] {
+  function backgroundMenu(canPaste = true): MenuItem[] {
+    const sort = tabs[active]?.sort ?? DEFAULT_SORT;
     return [
       { label: "New folder", icon: "folderPlus", hint: hintFor("newFolder"), run: newFolder },
       { label: "New text file", icon: "filePlus", run: () => newFile() },
       { label: "New Markdown file", icon: "fileText", run: () => newFile("New file.md") },
-      { label: "Paste", icon: "clipboard", hint: hintFor("paste"), run: paste },
+      {
+        label: "Paste",
+        icon: "clipboard",
+        hint: hintFor("paste"),
+        disabled: !canPaste,
+        run: paste,
+      },
+      "separator",
+      {
+        label: "Sort by",
+        icon: "sort",
+        submenu: [
+          {
+            label: "Name",
+            checked: sort.key === "name",
+            run: () => setSort("name", sort.key === "name" ? sort.desc : false),
+          },
+          {
+            label: "Date modified",
+            checked: sort.key === "modified",
+            run: () => setSort("modified", sort.key === "modified" ? sort.desc : true),
+          },
+          {
+            label: "Size",
+            checked: sort.key === "size",
+            run: () => setSort("size", sort.key === "size" ? sort.desc : true),
+          },
+          {
+            label: "Kind",
+            checked: sort.key === "kind",
+            run: () => setSort("kind", sort.key === "kind" ? sort.desc : false),
+          },
+          "separator",
+          {
+            label: "Ascending",
+            checked: !sort.desc,
+            run: () => setSort(sort.key, false),
+          },
+          {
+            label: "Descending",
+            checked: sort.desc,
+            run: () => setSort(sort.key, true),
+          },
+        ],
+      },
+      {
+        label: "View",
+        icon: "grid",
+        submenu: [
+          { label: "Grid", checked: view === "grid", run: () => setView("grid") },
+          { label: "List", checked: view === "list", run: () => setView("list") },
+          { label: "Columns", checked: view === "columns", run: () => setView("columns") },
+          { label: "Gallery", checked: view === "gallery", run: () => setView("gallery") },
+        ],
+      },
+      {
+        label: "Show hidden files",
+        checked: settings.showHidden,
+        hint: hintFor("hidden"),
+        run: () => updateSettings({ showHidden: !settings.showHidden }),
+      },
       "separator",
       { label: "Refresh", icon: "refresh", run: () => refresh() },
       {
@@ -2940,6 +3118,11 @@
         icon: "checkSquare",
         hint: hintFor("selectAll"),
         run: () => selectRange(0, visible.length - 1),
+      },
+      {
+        label: "Copy folder path",
+        icon: "link",
+        run: () => copyAsText([path], "path"),
       },
       "separator",
       ...compareItems([]),
@@ -3064,8 +3247,9 @@
   /** The menu key and Shift+F10: opens at the selected item, else the folder background. */
   async function keyboardContextMenu(shift: boolean) {
     if (!selection.size) {
+      if (noFolder) return;
       const pane = document.querySelector(".scroller")?.getBoundingClientRect();
-      menu = { items: backgroundMenu(), x: (pane?.left ?? 0) + 16, y: (pane?.top ?? 0) + 16 };
+      openBackgroundMenu((pane?.left ?? 0) + 16, (pane?.top ?? 0) + 16);
       return;
     }
     if (shift) {
@@ -3138,6 +3322,7 @@
     redo: (e) => (e.repeat ? null : () => stepHistory(true)),
     selectAll: () => () => selectRange(0, visible.length - 1),
     copy: () => (selection.size ? copySelection : null),
+    duplicate: (e) => (selection.size && !e.repeat ? duplicateSelection : null),
     cut: () => (selection.size ? cutSelection : null),
     copyPath: () => (selection.size ? () => copyAsText(activePaths(), "path") : null),
     paste: () => paste,
@@ -3979,7 +4164,7 @@
   {/if}
 
   {#if menu}
-    <ContextMenu items={menu.items} x={menu.x} y={menu.y} onclose={() => (menu = null)} />
+    <ContextMenu items={menu.items} x={menu.x} y={menu.y} onclose={closeMenu} />
   {/if}
 
   {#if comparing}

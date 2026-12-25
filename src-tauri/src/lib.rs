@@ -351,6 +351,7 @@ pub fn run() {
             commands::smart_delete,
             commands::smart_open,
             commands::clipboard_mirror,
+            commands::clipboard_has_files,
             commands::clipboard_take,
             commands::shelf_list,
             commands::shelf_add,
