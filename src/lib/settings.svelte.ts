@@ -74,6 +74,8 @@ export interface Settings {
   motion: Motion;
   /** Column widths and hidden optional columns for List view. */
   listColumns: ListColumns;
+  /** Show subtle Git status dots and branch pill inside Git repositories. */
+  showGitStatus: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -103,6 +105,7 @@ export const DEFAULTS: Settings = {
   lastSeenVersion: "",
   motion: "system",
   listColumns: DEFAULT_LIST_COLUMNS,
+  showGitStatus: true,
 };
 
 /** The allowed delay closest to `ms`, so a hand-edited value still shows in the list. */
@@ -173,6 +176,7 @@ function read(): Settings {
     lastSeenVersion: typeof saved.lastSeenVersion === "string" ? saved.lastSeenVersion : "",
     motion: isMotion(saved.motion) ? saved.motion : DEFAULTS.motion,
     listColumns: readListColumns(saved.listColumns),
+    showGitStatus: saved.showGitStatus !== false,
     pinnedFolders: Array.isArray(saved.pinnedFolders)
       ? saved.pinnedFolders.filter(
           (p, i, all): p is string => typeof p === "string" && !!p && all.indexOf(p) === i,

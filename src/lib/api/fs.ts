@@ -898,3 +898,15 @@ export interface AppInfo {
   arch: string;
 }
 export const appInfo = () => invoke<AppInfo>("app_info");
+
+/** Git status of a direct child entry in the open folder. */
+export type GitFileStatus = "ignored" | "untracked" | "staged" | "modified" | "conflict";
+
+/** Branch name and per-entry Git statuses for a directory inside a Git repo. */
+export interface GitRepoStatus {
+  branch: string;
+  entries: Record<string, GitFileStatus>;
+}
+
+/** Queries Git status asynchronously for `dir`, returning null outside a Git repo. */
+export const gitStatus = (dir: string) => invoke<GitRepoStatus | null>("git_status", { dir });

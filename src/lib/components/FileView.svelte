@@ -20,7 +20,7 @@
 
 <script lang="ts">
   import { onDestroy, tick, untrack } from "svelte";
-  import type { Entry } from "$lib/api/fs";
+  import type { Entry, GitFileStatus } from "$lib/api/fs";
   import { fadeIn } from "$lib/animate";
   import { formatDate, formatSize } from "$lib/format";
   import {
@@ -90,6 +90,7 @@
     onheadercontextmenu,
     groupBy = "none",
     onstartrename,
+    gitStatus,
   }: {
     /** The item the keyboard is on (an index into `entries`), for screen readers; -1 for none. */
     cursorIndex?: number;
@@ -99,6 +100,8 @@
     groupBy?: GroupBy;
     /** Slow-click on an already-single-selected item's name enters inline rename. */
     onstartrename?: (entry: Entry) => void;
+    /** Optional per-filename Git status map for the open folder. */
+    gitStatus?: Record<string, GitFileStatus>;
     /** The selection a rubber band drawn over the empty space gives: these paths. */
     onband: (paths: string[]) => void;
     /** What the list is ordered by, shown on the column headers. */
@@ -867,6 +870,7 @@
     {/each}
     {#each visible as { entry, index, top, col, zebra } (entry.path)}
       {@const selected = selection.has(entry.path)}
+      {@const git = gitStatus?.[entry.name]}
       <!-- Keyboard navigation for items is handled at window level in +page.svelte. -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <div
@@ -874,6 +878,7 @@
         class:zebra={!grid && zebra}
         class:selected
         class:cut={cut.has(entry.path)}
+        class:git-ignored={git === "ignored"}
         class:drop={dropTarget === entry.path}
         class:springing={springPath === entry.path}
         style="{positionAt(top, col)};--spring-ms:{springMs}ms"
@@ -947,7 +952,11 @@
                 >incomplete copy</span
               >{/if}{#if dots.length}<span class="dots" title={dots.map((d) => d.name).join(", ")}
                 >{#each dots as d (d.name)}<i style:background={d.color}></i>{/each}</span
-              >{/if}{#if !grid && entry.snippet}<span
+              >{/if}{#if git && git !== "ignored"}<span
+                class="git-dot git-{git}"
+                title="Git: {git}"
+                aria-label="Git: {git}"
+              ></span>{/if}{#if !grid && entry.snippet}<span
                 class="snippet"
                 title="Line {entry.line}: {entry.snippet}">L{entry.line}: {entry.snippet}</span
               >{/if}</span
@@ -1078,6 +1087,41 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
+  }
+
+  .git-ignored:not(.selected) {
+    opacity: 0.55;
+  }
+
+  .git-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-left: var(--space-xs);
+    border-radius: 50%;
+    vertical-align: middle;
+    flex-shrink: 0;
+  }
+
+  .git-dot.git-modified {
+    background: var(--tag-orange);
+  }
+
+  .git-dot.git-staged {
+    background: var(--tag-green);
+  }
+
+  .git-dot.git-untracked {
+    background: var(--tag-blue);
+  }
+
+  .git-dot.git-conflict {
+    background: var(--tag-red);
+  }
+
+  .row.selected .git-dot,
+  .tile.selected .git-dot {
+    outline: 1px solid var(--text-on-accent);
   }
 
   /* Grid */

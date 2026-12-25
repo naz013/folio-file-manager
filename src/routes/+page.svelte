@@ -22,6 +22,8 @@
     historyClear,
     historyRecord,
     historyTop,
+    gitStatus,
+    type GitRepoStatus,
     type VisitEntry,
     onScanDone,
     scanChildren,
@@ -166,6 +168,7 @@
     type QuickFilter,
   } from "$lib/quickFilter";
   import ChecksumCopy from "$lib/components/ChecksumCopy.svelte";
+  import Icon from "$lib/components/Icon.svelte";
   import Inspector from "$lib/components/Inspector.svelte";
   import Palette, { type PaletteItem } from "$lib/components/Palette.svelte";
   import ShelfPanel from "$lib/components/ShelfPanel.svelte";
@@ -631,6 +634,40 @@
 
   let selectionStats = $derived(selectionFileBytes(visible, selection, cursor));
   let currentDrive = $derived(noFolder ? null : driveForPath(path, driveSpace.drives));
+
+  /** Asynchronous Git status for the open folder (null outside repos or when disabled). */
+  let gitInfo = $state<GitRepoStatus | null>(null);
+  let gitForPath = "";
+  let gitReqId = 0;
+
+  $effect(() => {
+    const dir = noFolder || !settings.showGitStatus ? null : path;
+    // Re-query when the folder's listing refreshes after watcher or file operations.
+    void entries;
+    if (!dir) {
+      gitInfo = null;
+      gitForPath = "";
+      return;
+    }
+    if (gitForPath !== dir) {
+      gitInfo = null;
+      gitForPath = dir;
+    }
+    const req = ++gitReqId;
+    const timer = setTimeout(() => {
+      gitStatus(dir)
+        .then((res) => {
+          if (req === gitReqId) gitInfo = res;
+        })
+        .catch(() => {
+          if (req === gitReqId) gitInfo = null;
+        });
+    }, 100);
+    return () => {
+      clearTimeout(timer);
+      if (req === gitReqId) gitReqId++;
+    };
+  });
 
   /** A rubber band over the empty space selects these items. */
   function bandSelect(paths: string[]) {
@@ -4435,6 +4472,7 @@
               onheadercontextmenu={openListHeaderMenu}
               {groupBy}
               onstartrename={(e) => (renaming = e.path)}
+              gitStatus={gitInfo?.entries}
             />
             {@render blank()}
           </div>
@@ -4474,6 +4512,12 @@
               · {selection.size} selected{#if selectionStats.files > 0}
                 ({formatSize(selectionStats.bytes)}){/if}{/if}
           </span>
+          {#if !noFolder && settings.showGitStatus && gitInfo?.branch}
+            <span class="status-git" title="Git branch: {gitInfo.branch}">
+              <Icon name="gitBranch" size={12} />
+              <span class="status-git-branch">{gitInfo.branch}</span>
+            </span>
+          {/if}
           {#if settings.showHidden}
             <button
               type="button"
@@ -4842,6 +4886,26 @@
     border-color: var(--accent-default);
     background: var(--accent-subtle);
     color: var(--text-primary);
+  }
+
+  .status-git {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2xs);
+    max-width: 180px;
+    padding: 1px var(--space-xs);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-full);
+    background: var(--bg-subtle);
+    color: var(--text-secondary);
+    font-size: var(--font-size-caption);
+    line-height: 1.25;
+  }
+
+  .status-git-branch {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .status-free {

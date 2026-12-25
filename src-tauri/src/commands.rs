@@ -1330,6 +1330,13 @@ pub async fn history_clear(app: tauri::AppHandle) -> CmdResult<()> {
     blocking(move || app.state::<crate::history::History>().clear()).await
 }
 
+// ---- Git status ----
+
+#[tauri::command]
+pub async fn git_status(dir: String) -> CmdResult<Option<crate::git::RepoStatus>> {
+    blocking(move || Ok(crate::git::status(std::path::Path::new(&dir)))).await
+}
+
 // ---- Recycle Bin ----
 
 #[tauri::command]

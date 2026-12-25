@@ -449,6 +449,22 @@
       {#if opensFoldersError}
         <p class="note" role="alert">{opensFoldersError}</p>
       {/if}
+
+      <div class="row">
+        <span id="git-status-label">Show Git status indicators</span>
+        <input
+          type="checkbox"
+          class="switch"
+          role="switch"
+          aria-labelledby="git-status-label"
+          checked={settings.showGitStatus}
+          onchange={(e) => updateSettings({ showGitStatus: e.currentTarget.checked })}
+        />
+      </div>
+      <p class="note">
+        Shows the current branch in the status bar and subtle status indicators for modified,
+        staged, untracked, and ignored items inside Git repositories.
+      </p>
     </section>
 
     {#if onWindows}
