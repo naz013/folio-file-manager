@@ -14,6 +14,7 @@ mod compare;
 mod crash;
 mod default_manager;
 mod fs;
+mod fs_details;
 mod git;
 mod history;
 mod imageinfo;
@@ -385,6 +386,8 @@ pub fn run() {
             commands::history_top,
             commands::history_clear,
             commands::git_status,
+            commands::inspect_entry,
+            commands::set_entry_permissions,
             commands::tags_in_dir,
             commands::read_text_preview,
             commands::read_text_range,

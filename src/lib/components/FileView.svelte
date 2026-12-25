@@ -879,6 +879,7 @@
         class:selected
         class:cut={cut.has(entry.path)}
         class:git-ignored={git === "ignored"}
+        class:broken-link={entry.isBroken}
         class:drop={dropTarget === entry.path}
         class:springing={springPath === entry.path}
         style="{positionAt(top, col)};--spring-ms:{springMs}ms"
@@ -921,6 +922,16 @@
                 size={tile.picture}
                 {ask}
               />{/if}
+            {#if entry.isSymlink}
+              <span
+                class="link-badge"
+                class:broken={entry.isBroken}
+                title={entry.isBroken ? "Broken link" : "Symbolic link"}
+                aria-label={entry.isBroken ? "Broken link" : "Symbolic link"}
+              >
+                <Icon name={entry.isBroken ? "alert" : "link"} size={12} />
+              </span>
+            {/if}
           </span>
         {:else}
           <span class="icon">
@@ -929,6 +940,16 @@
                 name=""
                 size={18}
               />{/if}
+            {#if entry.isSymlink}
+              <span
+                class="link-badge small"
+                class:broken={entry.isBroken}
+                title={entry.isBroken ? "Broken link" : "Symbolic link"}
+                aria-label={entry.isBroken ? "Broken link" : "Symbolic link"}
+              >
+                <Icon name={entry.isBroken ? "alert" : "link"} size={9} />
+              </span>
+            {/if}
           </span>
         {/if}
 
@@ -1135,6 +1156,7 @@
   }
 
   .thumb {
+    position: relative;
     display: grid;
     place-items: center;
     flex-shrink: 0;
@@ -1321,8 +1343,39 @@
   }
 
   .icon {
+    position: relative;
     display: flex;
     align-items: center;
+  }
+
+  .link-badge {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-xs);
+    background: var(--bg-window);
+    color: var(--text-secondary);
+  }
+
+  .link-badge.small {
+    right: -3px;
+    bottom: -2px;
+    width: 13px;
+    height: 13px;
+  }
+
+  .link-badge.broken {
+    border-color: var(--bg-danger);
+    color: var(--bg-danger);
+  }
+
+  .broken-link:not(.selected) {
+    opacity: 0.6;
   }
 
   .muted {

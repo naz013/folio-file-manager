@@ -1337,6 +1337,29 @@ pub async fn git_status(dir: String) -> CmdResult<Option<crate::git::RepoStatus>
     blocking(move || Ok(crate::git::status(std::path::Path::new(&dir)))).await
 }
 
+// ---- Entry inspection & permissions ----
+
+#[tauri::command]
+pub async fn inspect_entry(path: String) -> CmdResult<crate::fs_details::EntryDetails> {
+    blocking(move || {
+        crate::fs_details::inspect_entry(std::path::Path::new(&path)).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_entry_permissions(
+    path: String,
+    readonly: Option<bool>,
+    unix_mode: Option<u32>,
+) -> CmdResult<crate::fs_details::EntryDetails> {
+    blocking(move || {
+        crate::fs_details::set_permissions(std::path::Path::new(&path), readonly, unix_mode)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
 // ---- Recycle Bin ----
 
 #[tauri::command]

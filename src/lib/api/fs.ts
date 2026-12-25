@@ -17,6 +17,10 @@ export interface Entry {
   /** Milliseconds since the Unix epoch. */
   modified: number | null;
   hidden: boolean;
+  /** Whether the entry is a symbolic link or NTFS junction. */
+  isSymlink?: boolean;
+  /** Whether the symlink's target is missing or unreadable. */
+  isBroken?: boolean;
   /** Optional 1-based line number from an in-file content search hit. */
   line?: number;
   /** Optional trimmed excerpt of the first matching line from content search. */
@@ -27,6 +31,8 @@ export interface Entry {
 type WireEntry = [name: string, flags: number, size: number, modified: number | null];
 const FLAG_DIR = 1;
 const FLAG_HIDDEN = 2;
+const FLAG_SYMLINK = 4;
+const FLAG_BROKEN = 8;
 
 const decode = (path: string, [name, flags, size, modified]: WireEntry): Entry => ({
   name,
@@ -35,6 +41,8 @@ const decode = (path: string, [name, flags, size, modified]: WireEntry): Entry =
   size,
   modified,
   hidden: (flags & FLAG_HIDDEN) !== 0,
+  isSymlink: (flags & FLAG_SYMLINK) !== 0,
+  isBroken: (flags & FLAG_BROKEN) !== 0,
 });
 
 export async function listDir(path: string): Promise<Entry[]> {
@@ -910,3 +918,23 @@ export interface GitRepoStatus {
 
 /** Queries Git status asynchronously for `dir`, returning null outside a Git repo. */
 export const gitStatus = (dir: string) => invoke<GitRepoStatus | null>("git_status", { dir });
+
+/** Symlink target and permission details for one entry (`fs::EntryDetails`). */
+export interface EntryDetails {
+  symlinkTarget: string | null;
+  broken: boolean;
+  readonly: boolean;
+  unixMode: number | null;
+}
+
+export const inspectEntry = (path: string) => invoke<EntryDetails>("inspect_entry", { path });
+
+export const setEntryPermissions = (
+  path: string,
+  opts: { readonly?: boolean; unixMode?: number },
+) =>
+  invoke<EntryDetails>("set_entry_permissions", {
+    path,
+    readonly: opts.readonly ?? null,
+    unixMode: opts.unixMode ?? null,
+  });

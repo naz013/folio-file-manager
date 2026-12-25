@@ -68,7 +68,16 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
-  import { measureCancel, measureDir, type Entry, type Measured, type Tag } from "$lib/api/fs";
+  import {
+    inspectEntry,
+    measureCancel,
+    measureDir,
+    setEntryPermissions,
+    type Entry,
+    type EntryDetails,
+    type Measured,
+    type Tag,
+  } from "$lib/api/fs";
   import { formatDate, formatSize } from "$lib/format";
   import { hasDetails } from "$lib/imageinfo";
   import { tagColor } from "$lib/tags";
@@ -86,6 +95,7 @@
     ontoggle,
     clearControls = false,
     checksums = true,
+    ongototarget,
   }: {
     /** The folder shown, or null in a tag view. */
     folder: string | null;
@@ -101,6 +111,8 @@
     clearControls?: boolean;
     /** Whether the items are files on disk that can be read: not so in the Recycle Bin. */
     checksums?: boolean;
+    /** Navigates to a symlink's resolved target. */
+    ongototarget?: (target: string, isDir: boolean) => void;
   } = $props();
 
   const total = (items: Entry[]) => items.reduce((sum, e) => sum + (e.isDir ? 0 : e.size), 0);
@@ -217,6 +229,75 @@
   const pickedBytes = $derived(selectionBytes(picked));
 
   const folders = (items: Entry[]) => items.filter((e) => e.isDir).length;
+
+  /** Symlink target & permission details for the single selected item. */
+  let details = $state<EntryDetails | null>(null);
+  let permError = $state("");
+  let permBusy = $state(false);
+
+  $effect(() => {
+    const single = checksums && picked.length === 1 ? picked[0] : null;
+    if (!single) {
+      details = null;
+      permError = "";
+      return;
+    }
+    let current = true;
+    permError = "";
+    inspectEntry(single.path)
+      .then((d) => {
+        if (current) details = d;
+      })
+      .catch(() => {
+        if (current) details = null;
+      });
+    return () => {
+      current = false;
+    };
+  });
+
+  function formatUnixMode(mode: number): string {
+    const bits = [
+      mode & 0o400 ? "r" : "-",
+      mode & 0o200 ? "w" : "-",
+      mode & 0o100 ? "x" : "-",
+      mode & 0o040 ? "r" : "-",
+      mode & 0o020 ? "w" : "-",
+      mode & 0o010 ? "x" : "-",
+      mode & 0o004 ? "r" : "-",
+      mode & 0o002 ? "w" : "-",
+      mode & 0o001 ? "x" : "-",
+    ];
+    return `${bits.join("")} (0${mode.toString(8).padStart(3, "0")})`;
+  }
+
+  const UNIX_SCOPES = [
+    { label: "Owner", shift: 6 },
+    { label: "Group", shift: 3 },
+    { label: "Other", shift: 0 },
+  ] as const;
+
+  const UNIX_BITS = [
+    { label: "R", bit: 4 },
+    { label: "W", bit: 2 },
+    { label: "X", bit: 1 },
+  ] as const;
+
+  async function updatePermissions(
+    itemPath: string,
+    opts: { readonly?: boolean; unixMode?: number },
+  ) {
+    if (permBusy) return;
+    permBusy = true;
+    permError = "";
+    try {
+      details = await setEntryPermissions(itemPath, opts);
+    } catch (e) {
+      permError = String(e);
+    } finally {
+      permBusy = false;
+    }
+  }
 </script>
 
 <aside class="inspector" class:clear={clearControls} aria-label="Inspector">
@@ -250,11 +331,69 @@
       <dd>{formatDate(item.modified)}</dd>
       <dt>Where</dt>
       <dd class="path">{item.path}</dd>
+      {#if details?.symlinkTarget}
+        <dt>{details.broken ? "Broken link" : "Target"}</dt>
+        <dd class="path target">
+          <span>{details.symlinkTarget}</span>
+          {#if !details.broken && ongototarget}
+            <button
+              type="button"
+              class="target-btn"
+              onclick={() =>
+                details?.symlinkTarget && ongototarget(details.symlinkTarget, item.isDir)}
+            >
+              Go to target
+            </button>
+          {/if}
+        </dd>
+      {/if}
       {#if item.snippet}
         <dt>Match (L{item.line})</dt>
         <dd class="snippet">{item.snippet}</dd>
       {/if}
     </dl>
+    {#if details && !details.broken}
+      <section class="perms">
+        <h3>Permissions</h3>
+        {#if details.unixMode !== null}
+          {@const mode = details.unixMode}
+          <div class="mode-str">{formatUnixMode(mode)}</div>
+          <div class="mode-grid">
+            {#each UNIX_SCOPES as scope (scope.label)}
+              <span class="scope">{scope.label}</span>
+              <div class="bit-row">
+                {#each UNIX_BITS as b (b.label)}
+                  {@const mask = b.bit << scope.shift}
+                  <label class="bit">
+                    <input
+                      type="checkbox"
+                      checked={(mode & mask) !== 0}
+                      disabled={permBusy}
+                      onchange={() => updatePermissions(item.path, { unixMode: mode ^ mask })}
+                    />
+                    {b.label}
+                  </label>
+                {/each}
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <label class="ro-row">
+            <span>Read-only</span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={details.readonly}
+              disabled={permBusy}
+              onchange={(e) => updatePermissions(item.path, { readonly: e.currentTarget.checked })}
+            />
+          </label>
+        {/if}
+        {#if permError}
+          <p class="perm-err" role="alert">{permError}</p>
+        {/if}
+      </section>
+    {/if}
     {#if !item.isDir && hasDetails(item.name)}
       {#key item.path}<ImageDetails path={item.path} layout="list" />{/key}
     {/if}
@@ -450,6 +589,73 @@
     font-family: var(--font-mono);
     font-size: var(--font-size-caption);
     color: var(--text-secondary);
+  }
+
+  dd.target {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-xs);
+  }
+
+  .target-btn {
+    padding: var(--space-2xs) var(--space-sm);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--bg-control);
+    color: var(--text-primary);
+    font-size: var(--font-size-caption);
+  }
+
+  .target-btn:hover {
+    background: var(--bg-hover);
+  }
+
+  .perms {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    font-size: var(--font-size-caption);
+  }
+
+  .mode-str {
+    font-family: var(--font-mono);
+    color: var(--text-secondary);
+  }
+
+  .mode-grid {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: var(--space-2xs) var(--space-md);
+  }
+
+  .scope {
+    color: var(--text-secondary);
+  }
+
+  .bit-row {
+    display: flex;
+    gap: var(--space-sm);
+  }
+
+  .bit {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2xs);
+  }
+
+  .ro-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--text-primary);
+  }
+
+  .perm-err {
+    margin: 0;
+    color: var(--bg-danger);
+    font-size: var(--font-size-caption);
   }
 
   .tags {

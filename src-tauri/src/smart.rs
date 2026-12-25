@@ -165,6 +165,7 @@ pub fn walk(criteria: &Criteria, now: u64, cancel: &AtomicBool) -> Result<Vec<Fo
                         size: h.size,
                         modified: h.modified,
                         hidden: h.hidden,
+                        link: crate::fs::LinkKind::None,
                     },
                     // Like a search, the matches show no tags: who carries one is not looked up.
                     Vec::new(),

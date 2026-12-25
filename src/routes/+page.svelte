@@ -4586,6 +4586,14 @@
       ontoggle={toggleTag}
       clearControls={!settings.nativeFrame}
       checksums={!inBin}
+      ongototarget={(target, isDir) => {
+        if (isDir) navigate(target);
+        else {
+          const parent = parentOf(target);
+          if (parent) goSelect(parent, target);
+          else navigate(target);
+        }
+      }}
     />
   {/if}
 
