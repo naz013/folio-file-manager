@@ -156,10 +156,14 @@
       // Around the middle of the window, so what is being looked at stays about where it was.
       const before = geometry();
       const point = { x: width / 2, y: scroller.scrollTop + height / 2 };
-      live = settled = v;
+      live = v;
       // A list has no tiles to keep in place. The grid's are re-placed first (flushSync is
-      // not for an effect).
-      if (!grid) return;
+      // not for an effect); `settled` follows after the 200 ms debounce so dragging a slider
+      // doesn't fire thumbnail IPCs on every intermediate stop.
+      if (!grid) {
+        settled = v;
+        return;
+      }
       tick().then(() => {
         scroller.scrollTop = scrollToKeep(
           before,

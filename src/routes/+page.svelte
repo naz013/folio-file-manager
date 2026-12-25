@@ -109,7 +109,7 @@
     placeTitle,
   } from "$lib/api/fs";
   import { dragScroll, scrollableAxes } from "$lib/autoscroll";
-  import { driveSpaceChanged } from "$lib/driveSpace.svelte";
+  import { driveSpace, driveSpaceChanged } from "$lib/driveSpace.svelte";
   import { watchWindowFront } from "$lib/windowFront";
   import { formatSize } from "$lib/format";
   import { editableImage, previewKind } from "$lib/preview";
@@ -173,6 +173,8 @@
   import TabBar from "$lib/components/TabBar.svelte";
   import Toolbar, { type View } from "$lib/components/Toolbar.svelte";
   import { isPinned, pinName, slotOver } from "$lib/favorites";
+  import { SCALE_STOPS, nearestStop } from "$lib/gridScale";
+  import { driveForPath, selectionFileBytes } from "$lib/statusBar";
   import { createSpring } from "$lib/spring";
   import { trashable } from "$lib/trashDrop";
   import { sideFolder, sideTarget } from "$lib/pane";
@@ -609,6 +611,9 @@
       !search,
     ),
   );
+
+  let selectionStats = $derived(selectionFileBytes(visible, selection, cursor));
+  let currentDrive = $derived(noFolder ? null : driveForPath(path, driveSpace.drives));
 
   /** A rubber band over the empty space selects these items. */
   function bandSelect(paths: string[]) {
@@ -4317,19 +4322,69 @@
         </div>
       {/if}
     </div>
-    <footer class="status" role="status">
-      <span
-        >{#if !place}{plural(visible.length, "item")}{selection.size
-            ? ` · ${selection.size} selected`
-            : ""}{/if}</span
-      >
-      <OpsPill
-        {jobs}
-        onpause={queuePause}
-        onresume={queueResume}
-        oncancel={queueCancel}
-        ondismiss={dismissJob}
-      />
+    <footer class="status">
+      <div class="status-left">
+        {#if !place}
+          <span role="status">
+            {plural(visible.length, "item")}{#if selection.size}
+              · {selection.size} selected{#if selectionStats.files > 0}
+                ({formatSize(selectionStats.bytes)}){/if}{/if}
+          </span>
+          {#if settings.showHidden}
+            <button
+              type="button"
+              class="status-badge"
+              aria-label="Showing hidden files — click to hide"
+              title="Showing hidden files — click to hide"
+              onclick={() => updateSettings({ showHidden: false })}
+            >
+              Hidden
+            </button>
+          {/if}
+          {#if !noFolder && (isQuickActive(quick) || tagFilter.length > 0)}
+            <button
+              type="button"
+              class="status-badge active"
+              aria-label="Filters active — click to clear"
+              title="Filters active — click to clear"
+              onclick={() => {
+                tagFilter = [];
+                changeQuick(NO_QUICK_FILTER);
+              }}
+            >
+              Filtered
+            </button>
+          {/if}
+        {/if}
+      </div>
+      <div class="status-right">
+        <OpsPill
+          {jobs}
+          onpause={queuePause}
+          onresume={queueResume}
+          oncancel={queueCancel}
+          ondismiss={dismissJob}
+        />
+        {#if currentDrive}
+          <span class="status-free" title="{currentDrive.path} free space">
+            {formatSize(currentDrive.free)} free
+          </span>
+        {/if}
+        {#if !place && view === "grid"}
+          <input
+            type="range"
+            class="grid-slider"
+            min="0"
+            max={SCALE_STOPS.length - 1}
+            step="1"
+            aria-label="Grid tile size"
+            title="Grid tile size"
+            value={nearestStop(settings.gridScale)}
+            oninput={(e) =>
+              updateSettings({ gridScale: SCALE_STOPS[Number(e.currentTarget.value)] })}
+          />
+        {/if}
+      </div>
     </footer>
   </main>
 
@@ -4606,6 +4661,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: var(--space-md);
     height: 30px;
     flex-shrink: 0;
     padding: 0 16px;
@@ -4613,6 +4669,48 @@
     font-size: 11.5px;
     font-weight: var(--font-weight-medium);
     color: var(--text-secondary);
+  }
+
+  .status-left,
+  .status-right {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    min-width: 0;
+  }
+
+  .status-badge {
+    padding: 1px var(--space-xs);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-full);
+    background: var(--bg-subtle);
+    color: var(--text-secondary);
+    font-size: var(--font-size-caption);
+    line-height: 1.25;
+  }
+
+  .status-badge:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .status-badge.active {
+    border-color: var(--accent-default);
+    background: var(--accent-subtle);
+    color: var(--text-primary);
+  }
+
+  .status-free {
+    color: var(--text-tertiary);
+    white-space: nowrap;
+  }
+
+  .grid-slider {
+    width: 76px;
+    height: 14px;
+    margin: 0;
+    accent-color: var(--accent-default);
+    cursor: default;
   }
 
   .ghost {
