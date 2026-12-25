@@ -16,6 +16,8 @@
     onrename,
     onrecolor,
     ondelete,
+    editTagId = null,
+    oneditconsumed,
   }: {
     tags: Tag[];
     /** Show the items that carry the tag. */
@@ -25,6 +27,10 @@
     onrename: (id: number, name: string) => Promise<string | null>;
     onrecolor: (id: number, color: string | null) => Promise<string | null>;
     ondelete: (id: number) => Promise<string | null>;
+    /** Tag id to open in inline-rename mode immediately (e.g. from sidebar context menu). */
+    editTagId?: number | null;
+    /** Called once `editTagId` has been consumed. */
+    oneditconsumed?: () => void;
   } = $props();
 
   const uid = `tagpick-${crypto.randomUUID().slice(0, 8)}`;
@@ -39,6 +45,16 @@
   /** The tag being renamed, with the name typed so far. */
   let editing = $state<{ id: number; name: string } | null>(null);
   let editError = $state("");
+
+  $effect(() => {
+    if (editTagId == null) return;
+    const found = tags.find((t) => t.id === editTagId);
+    oneditconsumed?.();
+    if (found) {
+      editing = { id: found.id, name: found.name };
+      editError = "";
+    }
+  });
   /** The tag whose deletion is being confirmed. */
   let confirming = $state<number | null>(null);
   let note = $state("");

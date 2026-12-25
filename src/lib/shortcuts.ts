@@ -334,7 +334,15 @@ export const SHORTCUTS = [
     group: "Tabs",
     keys: "Ctrl+T",
     does: "New tab",
-    chords: [{ key: "t", ctrl: true }],
+    chords: [{ key: "t", ctrl: true, shift: false }],
+  },
+  {
+    id: "tabReopen",
+    scope: "tabs",
+    group: "Tabs",
+    keys: "Ctrl+Shift+T",
+    does: "Reopen closed tab",
+    chords: [{ key: "t", ctrl: true, shift: true }],
   },
   {
     id: "tabClose",

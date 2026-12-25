@@ -71,6 +71,10 @@
     pinSlot,
     onpinmenu,
     onpindrag,
+    onfavmenu,
+    ondrivemenu,
+    ontagmenu,
+    onbinmenu,
   }: {
     home: string;
     current: string;
@@ -121,6 +125,14 @@
     onpindrag: (path: string) => void;
     /** Right-click on a pinned folder. */
     onpinmenu: (path: string, e: MouseEvent) => void;
+    /** Right-click on a built-in favorite folder. */
+    onfavmenu?: (path: string, e: MouseEvent) => void;
+    /** Right-click on a drive. */
+    ondrivemenu?: (path: string, e: MouseEvent) => void;
+    /** Right-click on a tag. */
+    ontagmenu?: (tag: Tag, e: MouseEvent) => void;
+    /** Right-click on the Recycle Bin / Trash item. */
+    onbinmenu?: (e: MouseEvent) => void;
   } = $props();
 
   const favorites: { label: string; icon: IconName; sub: string | null }[] = [
@@ -190,6 +202,11 @@
             onclick={() => onnavigate(path)}
             onmousedown={(e) => e.button === 1 && e.preventDefault()}
             onauxclick={(e) => e.button === 1 && onopentab(path)}
+            oncontextmenu={(e) => {
+              if (!onfavmenu) return;
+              e.preventDefault();
+              onfavmenu(path, e);
+            }}
           >
             <span class="icon" style:color={folderTint(path)}><Icon name={fav.icon} /></span>
             <span>{fav.label}</span>
@@ -244,6 +261,11 @@
               onclick={() => onnavigate(drive.path)}
               onmousedown={(e) => e.button === 1 && e.preventDefault()}
               onauxclick={(e) => e.button === 1 && onopentab(drive.path)}
+              oncontextmenu={(e) => {
+                if (!ondrivemenu) return;
+                e.preventDefault();
+                ondrivemenu(drive.path, e);
+              }}
             >
               <span class="icon"><Icon name="hardDrive" /></span>
               <span class="drive-info">
@@ -268,6 +290,11 @@
             class:selected={activeTag === tag.id}
             aria-pressed={activeTag === tag.id}
             onclick={() => ontag(tag)}
+            oncontextmenu={(e) => {
+              if (!ontagmenu) return;
+              e.preventDefault();
+              ontagmenu(tag, e);
+            }}
           >
             <span class="dot" style:background={tagColor(tag.color)}></span>
             <span>{tag.name}</span>
@@ -355,6 +382,11 @@
       data-drop-bin
       aria-current={binShown ? "page" : undefined}
       onclick={onbin}
+      oncontextmenu={(e) => {
+        if (!onbinmenu) return;
+        e.preventDefault();
+        onbinmenu(e);
+      }}
     >
       <Icon name="trash" />
       <span>{bin}</span>

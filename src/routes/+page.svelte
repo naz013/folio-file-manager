@@ -166,7 +166,7 @@
   import Palette, { type PaletteItem } from "$lib/components/Palette.svelte";
   import ShelfPanel from "$lib/components/ShelfPanel.svelte";
   import { clearRecent, loadRecent, recordRecent } from "$lib/palette";
-  import { tagColor } from "$lib/tags";
+  import { TAG_COLORS, tagColor } from "$lib/tags";
   import OpsPill from "$lib/components/OpsPill.svelte";
   import Sidebar from "$lib/components/Sidebar.svelte";
   import WindowControls from "$lib/components/WindowControls.svelte";
@@ -901,10 +901,92 @@
     if (m.scrollLeft && cursor >= 0) fileView?.scrollToIndex(cursor);
   }
 
+  /** Closed tabs in this window, newest last (for Ctrl+Shift+T / "Reopen closed tab"). */
+  const closedTabs: { path: string; view: View | null; collapsed: string[]; sort: SortState }[] =
+    [];
+  const CLOSED_TAB_LIMIT = 20;
+  /** Drive or folder to inspect when opening Storage breakdown from a drive context menu. */
+  let storageStart = $state("");
+  let storageRun = $state(0);
+  /** True when "Empty Recycle Bin…" is chosen from the sidebar context menu. */
+  let emptyBinAsk = $state(false);
+  /** Tag id to open in inline rename mode when navigating to TagsView from the sidebar menu. */
+  let editTagId = $state<number | null>(null);
+
   /** Opens `target` in a new tab right after the active one. */
   function openTab(target: string, background = false) {
     tabs.splice(active + 1, 0, newTab(target));
     if (!background) activate(active + 1);
+  }
+
+  /** Duplicates the tab at `index` right beside it, keeping its path, view, and sort. */
+  function duplicateTab(index: number) {
+    const src = tabs[index];
+    if (!src) return;
+    const copy = newTab(src.path);
+    copy.view = src.view;
+    copy.collapsed = [...src.collapsed];
+    copy.sort = { ...src.sort };
+    tabs.splice(index + 1, 0, copy);
+    if (index < active) active++;
+    activate(index + 1);
+  }
+
+  /** Reopens the most recently closed tab in this window. */
+  function reopenTab() {
+    const last = closedTabs.pop();
+    if (!last) return;
+    const restored = newTab(last.path);
+    restored.view = last.view;
+    restored.collapsed = [...last.collapsed];
+    restored.sort = { ...last.sort };
+    tabs.splice(active + 1, 0, restored);
+    activate(active + 1);
+  }
+
+  /** Closes every tab except the one at `keep`. */
+  async function closeOtherTabs(keep: number) {
+    if (tabs.length <= 1 || !tabs[keep]) return;
+    const keepId = tabs[keep].id;
+    const activeId = tabs[active]?.id;
+    for (let i = tabs.length - 1; i >= 0; i--) {
+      if (tabs[i].id !== keepId) {
+        const [closed] = tabs.splice(i, 1);
+        recordClosed(closed);
+        memory.delete(closed.id);
+      }
+    }
+    if (activeId === keepId) {
+      active = 0;
+    } else {
+      active = -1;
+      await activate(0);
+    }
+  }
+
+  /** Closes all tabs to the right of `index`. */
+  async function closeTabsToRight(index: number) {
+    if (index < 0 || index >= tabs.length - 1) return;
+    const activeRemoved = active > index;
+    for (let i = tabs.length - 1; i > index; i--) {
+      const [closed] = tabs.splice(i, 1);
+      recordClosed(closed);
+      memory.delete(closed.id);
+    }
+    if (activeRemoved) {
+      active = -1;
+      await activate(index);
+    }
+  }
+
+  function recordClosed(tab: Tab) {
+    closedTabs.push({
+      path: tab.path,
+      view: tab.view,
+      collapsed: [...tab.collapsed],
+      sort: { ...tab.sort },
+    });
+    if (closedTabs.length > CLOSED_TAB_LIMIT) closedTabs.shift();
   }
 
   /** Storage, Cleanup or Settings: in a tab of its own, or the one that already shows it. */
@@ -920,6 +1002,7 @@
       return;
     }
     const [closed] = tabs.splice(index, 1);
+    recordClosed(closed);
     memory.delete(closed.id);
     if (index < active) active--;
     else if (index === active) {
@@ -2698,7 +2781,10 @@
       ...action("Help", hintFor("help"), () => (helpOpen = true)),
       ...action("About Folio", undefined, () => (aboutOpen = true)),
       ...action(bin, "", () => navigate(BIN_PATH)),
-      ...action("Storage breakdown", "", () => showScreen(STORAGE_PATH)),
+      ...action("Storage breakdown", "", () => {
+        storageStart = "";
+        showScreen(STORAGE_PATH);
+      }),
       ...action("Plugins", "", () => showScreen(PLUGINS_PATH)),
       ...action("All tags", "", () => showScreen(TAGS_PATH)),
       ...action("Clean up large and old files", "", () => {
@@ -2795,9 +2881,201 @@
   /** Bumped on every menu open or close so async clipboard checks never overwrite a newer menu. */
   let menuGen = 0;
 
+  function openMenu(items: MenuItem[], x: number, y: number) {
+    menuGen++;
+    menu = { items, x, y };
+  }
+
   function closeMenu() {
     menuGen++;
     menu = null;
+  }
+
+  function openTabMenu(index: number, e: MouseEvent) {
+    const tab = tabs[index];
+    if (!tab) return;
+    const isFolder = !placeOf(tab.path);
+    openMenu(
+      [
+        { label: "Duplicate tab", icon: "copy", run: () => duplicateTab(index) },
+        {
+          label: "Reopen closed tab",
+          icon: "refresh",
+          hint: hintFor("tabReopen"),
+          disabled: closedTabs.length === 0,
+          run: reopenTab,
+        },
+        "separator",
+        {
+          label: "Close tab",
+          icon: "x",
+          hint: hintFor("tabClose"),
+          run: () => closeTab(index),
+        },
+        {
+          label: "Close other tabs",
+          disabled: tabs.length <= 1,
+          run: () => closeOtherTabs(index),
+        },
+        {
+          label: "Close tabs to the right",
+          disabled: index >= tabs.length - 1,
+          run: () => closeTabsToRight(index),
+        },
+        ...(tabs.length > 1
+          ? [
+              "separator" as const,
+              {
+                label: "Move to new window",
+                icon: "externalLink" as const,
+                run: () => detachTab(index, e.screenX - 120, e.screenY - 20),
+              },
+            ]
+          : []),
+        ...(isFolder
+          ? [
+              "separator" as const,
+              {
+                label: "Copy folder path",
+                icon: "link" as const,
+                run: () => copyAsText([tab.path], "path"),
+              },
+              {
+                label: "Open in terminal",
+                icon: "terminal" as const,
+                run: () => terminalIn(tab.path),
+              },
+            ]
+          : []),
+      ],
+      e.clientX,
+      e.clientY,
+    );
+  }
+
+  function openFavoriteMenu(favPath: string, e: MouseEvent) {
+    openMenu(
+      [
+        { label: "Open in new tab", icon: "plus", run: () => openTab(favPath, true) },
+        { label: "Open in terminal", icon: "terminal", run: () => terminalIn(favPath) },
+        { label: "Copy path", icon: "link", run: () => copyAsText([favPath], "path") },
+      ],
+      e.clientX,
+      e.clientY,
+    );
+  }
+
+  function openDriveMenu(drivePath: string, e: MouseEvent) {
+    openMenu(
+      [
+        { label: "Open in new tab", icon: "plus", run: () => openTab(drivePath, true) },
+        {
+          label: "Space breakdown",
+          icon: "hardDrive",
+          run: () => {
+            storageStart = drivePath;
+            storageRun++;
+            showScreen(STORAGE_PATH);
+          },
+        },
+        { label: "Copy path", icon: "link", run: () => copyAsText([drivePath], "path") },
+      ],
+      e.clientX,
+      e.clientY,
+    );
+  }
+
+  async function recolorTag(id: number, color: string | null) {
+    const err = await changeTag(() => tagRecolor(id, color));
+    if (err) notify(err, true);
+  }
+
+  function openTagMenu(tag: Tag, e: MouseEvent) {
+    const colorName = (c: string) => c[0].toUpperCase() + c.slice(1);
+    openMenu(
+      [
+        { label: "Show tagged items", icon: "tag", run: () => openTagView(tag) },
+        "separator",
+        {
+          label: "Rename tag…",
+          icon: "edit",
+          run: () => {
+            editTagId = tag.id;
+            showScreen(TAGS_PATH);
+          },
+        },
+        {
+          label: "Recolor tag",
+          icon: "tag",
+          submenu: TAG_COLORS.map((c) => ({
+            label: colorName(c),
+            checked: tag.color === c,
+            run: () => {
+              recolorTag(tag.id, c);
+            },
+          })),
+        },
+        "separator",
+        {
+          label: "Delete tag",
+          icon: "trash",
+          danger: true,
+          disabled: tag.id <= 7,
+          run: () => removeTag(tag.id),
+        },
+      ],
+      e.clientX,
+      e.clientY,
+    );
+  }
+
+  function openBinMenu(e: MouseEvent) {
+    openMenu(
+      [
+        { label: `Open ${bin}`, icon: "folderOpen", run: () => showScreen(BIN_PATH) },
+        {
+          label: `Empty ${bin}…`,
+          icon: "trash",
+          danger: true,
+          run: () => {
+            emptyBinAsk = true;
+            showScreen(BIN_PATH);
+          },
+        },
+      ],
+      e.clientX,
+      e.clientY,
+    );
+  }
+
+  function openCrumbMenu(crumbPath: string, e: MouseEvent) {
+    const pinned = isPinned(settings.pinnedFolders, crumbPath);
+    openMenu(
+      [
+        { label: "Open in new tab", icon: "plus", run: () => openTab(crumbPath, true) },
+        pinned
+          ? {
+              label: "Remove from Favorites",
+              icon: "star",
+              run: () => {
+                unpinFolder(crumbPath);
+                notify(`Removed ${pinName(crumbPath)} from Favorites`);
+              },
+            }
+          : {
+              label: "Add to Favorites",
+              icon: "star",
+              run: () => {
+                pinFolders([crumbPath]);
+                notify(`Added ${pinName(crumbPath)} to Favorites`);
+              },
+            },
+        { label: "Open in terminal", icon: "terminal", run: () => terminalIn(crumbPath) },
+        { label: "Copy path", icon: "link", run: () => copyAsText([crumbPath], "path") },
+      ],
+      e.clientX,
+      e.clientY,
+    );
   }
 
   /** The OS menu for `paths`: everything the shell offers, e.g. "Open with". */
@@ -3290,6 +3568,7 @@
     help: () => () => (helpOpen = true),
     // Held-down Ctrl+T / Ctrl+W must not open or close tabs in a burst.
     tabNew: (e) => (!restored || e.repeat ? ignore : () => openTab(startPath(home))),
+    tabReopen: (e) => (!restored || e.repeat || !closedTabs.length ? ignore : reopenTab),
     tabClose: (e) => (!restored || e.repeat ? ignore : () => closeTab(active)),
     tabCycle: (e) => () => cycleTab(e.shiftKey ? -1 : 1),
     tabPage: (e) => () => cycleTab(e.key === "PageDown" ? 1 : -1),
@@ -3727,10 +4006,12 @@
     onpinmenu={(p, e) => {
       const list = settings.pinnedFolders;
       const i = list.indexOf(p);
-      menu = {
-        x: e.clientX,
-        y: e.clientY,
-        items: [
+      openMenu(
+        [
+          { label: "Open in new tab", icon: "plus", run: () => openTab(p, true) },
+          { label: "Open in terminal", icon: "terminal", run: () => terminalIn(p) },
+          { label: "Copy path", icon: "link", run: () => copyAsText([p], "path") },
+          "separator",
           {
             label: "Move up",
             disabled: i <= 0,
@@ -3750,14 +4031,21 @@
           "separator",
           {
             label: "Remove from Favorites",
+            icon: "star",
             run: () => {
               unpinFolder(p);
               notify(`Removed ${pinName(p)} from Favorites`);
             },
           },
         ],
-      };
+        e.clientX,
+        e.clientY,
+      );
     }}
+    onfavmenu={openFavoriteMenu}
+    ondrivemenu={openDriveMenu}
+    ontagmenu={openTagMenu}
+    onbinmenu={openBinMenu}
   />
   <main class="main">
     <TabBar
@@ -3771,6 +4059,7 @@
       onmove={moveTab}
       ondetach={detachTab}
       onmenu={openTabBarMenu}
+      ontabmenu={openTabMenu}
       reserve={!settings.nativeFrame && !settings.showInspector}
     />
     <Toolbar
@@ -3796,6 +4085,7 @@
       oninspector={() => updateSettings({ showInspector: !settings.showInspector })}
       panesOpen={showSide}
       onpanes={togglePanes}
+      oncrumbmenu={openCrumbMenu}
     />
     <TagStoreWarning />
     {#if !noFolder && (chipTags.length || tagFilter.length)}
@@ -3835,9 +4125,19 @@
     <div class="panes">
       <div class="primary" class:active={!sideActive}>
         {#if place === "bin"}
-          <BinView onrestored={() => refresh()} dropping={dropTarget === BIN_PATH} />
+          <BinView
+            onrestored={() => refresh()}
+            dropping={dropTarget === BIN_PATH}
+            askEmpty={emptyBinAsk}
+            onemptyhandled={() => (emptyBinAsk = false)}
+          />
         {:else if place === "storage"}
-          <StorageView start={lastFolder || startPath(home)} onopen={(p) => navigate(p)} />
+          {#key storageRun}
+            <StorageView
+              start={storageStart || lastFolder || startPath(home)}
+              onopen={(p) => navigate(p)}
+            />
+          {/key}
         {:else if place === "cleanup"}
           {#key cleanupRun}
             <CleanupView start={cleanupStart} onopen={(p) => navigate(p)} />
@@ -3862,6 +4162,8 @@
             onrename={(id, name) => changeTag(() => tagRename(id, name))}
             onrecolor={(id, color) => changeTag(() => tagRecolor(id, color))}
             ondelete={(id) => changeTag(() => tagDelete(id))}
+            {editTagId}
+            oneditconsumed={() => (editTagId = null)}
           />
         {:else if place === "plugins"}
           <PluginsView

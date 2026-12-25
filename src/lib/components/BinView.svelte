@@ -9,11 +9,17 @@
   let {
     onrestored,
     dropping = false,
+    askEmpty = false,
+    onemptyhandled,
   }: {
     /** Items were put back, so the folder shown may have changed. */
     onrestored: () => void;
     /** Something is being dragged over the list, to be moved to the bin. */
     dropping?: boolean;
+    /** True when "Empty Recycle Bin…" was picked from the sidebar menu. */
+    askEmpty?: boolean;
+    /** Called once the empty-bin request has been consumed, so remounting won't repeat it. */
+    onemptyhandled?: () => void;
   } = $props();
 
   let items = $state<BinItem[]>([]);
@@ -33,6 +39,13 @@
   const asked = $derived(asking === "all" ? items : items.filter((i) => chosen.includes(i.id)));
   const refs = (list: BinItem[]) =>
     list.map(({ id, original, deleted }) => ({ id, original, deleted }));
+
+  $effect(() => {
+    if (askEmpty && !loading && !busy) {
+      onemptyhandled?.();
+      if (items.length > 0) asking = "all";
+    }
+  });
 
   async function load() {
     loading = true;

@@ -16,6 +16,7 @@
     onmove,
     ondetach,
     onmenu,
+    ontabmenu,
     reserve = false,
   }: {
     tabs: { id: number; title: string }[];
@@ -31,6 +32,8 @@
     ondetach: (index: number, x: number, y: number) => void;
     /** Opens the tab bar menu (workspaces) at `(x, y)`. */
     onmenu: (at: { x: number; y: number }) => void;
+    /** Right-click on an individual tab. */
+    ontabmenu?: (index: number, e: MouseEvent) => void;
     /** Leave room at the right for window buttons drawn over this bar. */
     reserve?: boolean;
   } = $props();
@@ -185,6 +188,12 @@
         onkeydown={(e) => tabKey(e, index)}
         onmousedown={noFocusDown}
         onauxclick={(e) => auxClick(e, index)}
+        oncontextmenu={(e) => {
+          if (!ontabmenu) return;
+          e.preventDefault();
+          e.stopPropagation();
+          ontabmenu(index, e);
+        }}
       >
         <FolderIcon size={16} />
         <span class="label">{tab.title}</span>

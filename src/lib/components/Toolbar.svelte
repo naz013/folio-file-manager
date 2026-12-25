@@ -27,6 +27,7 @@
     oninspector,
     panesOpen = false,
     onpanes,
+    oncrumbmenu,
   }: {
     path: string;
     view: View;
@@ -56,6 +57,8 @@
     /** Whether the second pane is shown, and the button that shows or hides it. */
     panesOpen?: boolean;
     onpanes?: () => void;
+    /** Right-click on a breadcrumb segment. */
+    oncrumbmenu?: (path: string, e: MouseEvent) => void;
   } = $props();
 
   let segments = $derived(pathSegments(path));
@@ -321,6 +324,12 @@
           style:--spring-ms="{springMs}ms"
           data-drop-path={seg.path}
           onclick={() => onnavigate(seg.path)}
+          oncontextmenu={(e) => {
+            if (!oncrumbmenu) return;
+            e.preventDefault();
+            e.stopPropagation();
+            oncrumbmenu(seg.path, e);
+          }}
         >
           {seg.name}
         </button>
