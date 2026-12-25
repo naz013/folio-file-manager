@@ -76,6 +76,8 @@ export interface Settings {
   listColumns: ListColumns;
   /** Show subtle Git status dots and branch pill inside Git repositories. */
   showGitStatus: boolean;
+  /** Opt-in Vim-style keyboard navigation (`j/k/h/l`, `gg`/`G`, `/`). */
+  vimNavigation: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -106,6 +108,7 @@ export const DEFAULTS: Settings = {
   motion: "system",
   listColumns: DEFAULT_LIST_COLUMNS,
   showGitStatus: true,
+  vimNavigation: false,
 };
 
 /** The allowed delay closest to `ms`, so a hand-edited value still shows in the list. */
@@ -177,6 +180,7 @@ function read(): Settings {
     motion: isMotion(saved.motion) ? saved.motion : DEFAULTS.motion,
     listColumns: readListColumns(saved.listColumns),
     showGitStatus: saved.showGitStatus !== false,
+    vimNavigation: saved.vimNavigation === true,
     pinnedFolders: Array.isArray(saved.pinnedFolders)
       ? saved.pinnedFolders.filter(
           (p, i, all): p is string => typeof p === "string" && !!p && all.indexOf(p) === i,

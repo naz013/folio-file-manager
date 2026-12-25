@@ -508,6 +508,27 @@
     </section>
 
     <section>
+      <h3>Keyboard</h3>
+
+      <div class="row">
+        <span id="vim-nav-label">Vim navigation preset</span>
+        <input
+          type="checkbox"
+          class="switch"
+          role="switch"
+          aria-labelledby="vim-nav-label"
+          checked={settings.vimNavigation}
+          onchange={(e) => updateSettings({ vimNavigation: e.currentTarget.checked })}
+        />
+      </div>
+      <p class="note">
+        Enables <code>j</code>/<code>k</code> (down/up), <code>h</code>/<code>l</code>
+        (collapse/parent or expand/open), <code>gg</code>/<code>G</code> (top/bottom), and
+        <code>/</code> (search) in the file list without affecting text inputs or inline rename.
+      </p>
+    </section>
+
+    <section>
       <h3>Motion</h3>
 
       <div class="row">

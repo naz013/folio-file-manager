@@ -53,9 +53,9 @@ export function readListColumns(raw: unknown): ListColumns {
 }
 
 /** Builds the CSS `grid-template-columns` value for List view header or rows. */
-export function listGridTemplate(cols: ListColumns, includeIcon: boolean): string {
+export function listGridTemplate(cols: ListColumns, includeIcon: boolean, iconWidth = 26): string {
   const tracks: string[] = [];
-  if (includeIcon) tracks.push("26px");
+  if (includeIcon) tracks.push(`${iconWidth}px`);
   tracks.push("minmax(140px, 1fr)");
   for (const key of OPTIONAL_COLUMNS) {
     if (!cols.hidden.includes(key)) tracks.push(`${cols.widths[key]}px`);

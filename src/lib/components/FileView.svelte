@@ -91,6 +91,10 @@
     groupBy = "none",
     onstartrename,
     gitStatus,
+    treeEnabled = false,
+    expanded,
+    depths,
+    ontoggleexpand,
   }: {
     /** The item the keyboard is on (an index into `entries`), for screen readers; -1 for none. */
     cursorIndex?: number;
@@ -102,6 +106,14 @@
     onstartrename?: (entry: Entry) => void;
     /** Optional per-filename Git status map for the open folder. */
     gitStatus?: Record<string, GitFileStatus>;
+    /** Enables inline disclosure chevrons and indentation in List view. */
+    treeEnabled?: boolean;
+    /** Expanded folder paths when `treeEnabled` is true. */
+    expanded?: ReadonlySet<string>;
+    /** Nesting depth (1+) per expanded child path. */
+    depths?: Record<string, number>;
+    /** Toggles inline expansion of a folder in List view. */
+    ontoggleexpand?: (entry: Entry) => void;
     /** The selection a rubber band drawn over the empty space gives: these paths. */
     onband: (paths: string[]) => void;
     /** What the list is ordered by, shown on the column headers. */
@@ -680,7 +692,7 @@
     headers.filter(([k]) => k === "name" || !effectiveColumns.hidden.includes(k as OptionalColumn)),
   );
   let headTemplate = $derived(listGridTemplate(effectiveColumns, false));
-  let rowTemplate = $derived(listGridTemplate(effectiveColumns, true));
+  let rowTemplate = $derived(listGridTemplate(effectiveColumns, true, treeEnabled ? 40 : 26));
 
   function startResize(e: PointerEvent, key: OptionalColumn) {
     if (e.button !== 0) return;
@@ -871,6 +883,7 @@
     {#each visible as { entry, index, top, col, zebra } (entry.path)}
       {@const selected = selection.has(entry.path)}
       {@const git = gitStatus?.[entry.name]}
+      {@const depth = !grid && treeEnabled ? (depths?.[entry.path] ?? 0) : 0}
       <!-- Keyboard navigation for items is handled at window level in +page.svelte. -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <div
@@ -882,7 +895,9 @@
         class:broken-link={entry.isBroken}
         class:drop={dropTarget === entry.path}
         class:springing={springPath === entry.path}
-        style="{positionAt(top, col)};--spring-ms:{springMs}ms"
+        style="{positionAt(top, col)};--spring-ms:{springMs}ms{depth
+          ? `;--tree-depth:${depth}`
+          : ''}"
         data-drop-path={entry.isDir ? entry.path : undefined}
         id="file-{index}"
         role="option"
@@ -935,6 +950,27 @@
           </span>
         {:else}
           <span class="icon">
+            {#if treeEnabled}
+              {#if entry.isDir}
+                {@const isOpen = expanded?.has(entry.path) ?? false}
+                <button
+                  type="button"
+                  class="tree-chevron"
+                  class:open={isOpen}
+                  aria-label="{isOpen ? 'Collapse' : 'Expand'} {entry.name}"
+                  aria-expanded={isOpen}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    ontoggleexpand?.(entry);
+                  }}
+                  ondblclick={(e) => e.stopPropagation()}
+                >
+                  <Icon name="chevronRight" size={11} />
+                </button>
+              {:else}
+                <span class="tree-spacer" aria-hidden="true"></span>
+              {/if}
+            {/if}
             {#if entry.isDir}<FolderIcon size={18} tint={folderTint(entry.path)} />{:else}<Thumbnail
                 path={entry.path}
                 name=""
@@ -1294,7 +1330,7 @@
   }
 
   .row {
-    padding: 0 10px;
+    padding: 0 10px 0 calc(10px + var(--tree-depth, 0) * 18px);
     border-radius: 7px;
   }
 
@@ -1346,6 +1382,37 @@
     position: relative;
     display: flex;
     align-items: center;
+    gap: 2px;
+  }
+
+  .tree-chevron {
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border-radius: var(--radius-xs);
+    color: var(--text-tertiary);
+    flex-shrink: 0;
+    transition: transform var(--duration-fast) var(--ease-standard);
+  }
+
+  .tree-chevron:hover {
+    background: var(--bg-control);
+    color: var(--text-primary);
+  }
+
+  .tree-chevron.open {
+    transform: rotate(90deg);
+  }
+
+  .row.selected .tree-chevron {
+    color: inherit;
+  }
+
+  .tree-spacer {
+    width: 16px;
+    flex-shrink: 0;
   }
 
   .link-badge {

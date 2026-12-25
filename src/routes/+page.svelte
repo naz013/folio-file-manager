@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { getVersion } from "@tauri-apps/api/app";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -185,6 +185,8 @@
   import { DEFAULT_COL_WIDTHS, type OptionalColumn } from "$lib/listColumns";
   import { SCALE_STOPS, nearestStop } from "$lib/gridScale";
   import { driveForPath, selectionFileBytes } from "$lib/statusBar";
+  import { flattenTree } from "$lib/treeList";
+  import { matchVimKey } from "$lib/vim";
   import { createSpring } from "$lib/spring";
   import { trashable } from "$lib/trashDrop";
   import { sideFolder, sideTarget } from "$lib/pane";
@@ -615,10 +617,42 @@
   let sort = $derived<SortState>(tabs[active]?.sort ?? DEFAULT_SORT);
   /** Sizes of the folders shown, from the scan cache; empty where nothing was scanned. */
   let folderSizes = $state<Record<string, number>>({});
+  /** Inline-expanded folders in List view and their lazily loaded children. */
+  const expanded = new SvelteSet<string>();
+  let expandedChildren = $state<Record<string, Entry[]>>({});
+  const treeEnabled = $derived(view === "list" && !noFolder && groupBy === "none");
+
+  $effect(() => {
+    void path;
+    void treeEnabled;
+    untrack(() => {
+      if (expanded.size > 0 || Object.keys(expandedChildren).length > 0) {
+        expanded.clear();
+        expandedChildren = {};
+      }
+    });
+  });
+
+  async function toggleExpand(entry: Entry) {
+    if (!entry.isDir || !treeEnabled) return;
+    if (expanded.has(entry.path)) {
+      expanded.delete(entry.path);
+      return;
+    }
+    expanded.add(entry.path);
+    if (!expandedChildren[entry.path]) {
+      const target = entry.path;
+      const loaded = await listDir(target).catch(() => null);
+      if (loaded && expanded.has(target)) {
+        expandedChildren = { ...expandedChildren, [target]: loaded };
+      }
+    }
+  }
+
   let quickMatch = $derived(quickMatcher(quick));
-  let visible = $derived.by(() => {
-    const sorted = sortEntries(
-      entries.filter(
+  const prepareEntries = (list: readonly Entry[]) =>
+    sortEntries(
+      list.filter(
         (e) =>
           (settings.showHidden || !e.hidden) &&
           tagFilter.every((id) => tagMap[e.path]?.includes(id)) &&
@@ -628,10 +662,26 @@
       (p) => folderSizes[sizeKey(p)],
       !search,
     );
-    return groupBy !== "none" && (view === "grid" || view === "list" || !!resultView || !!search)
-      ? orderEntriesByGroup(sorted, groupBy)
-      : sorted;
+
+  let visibleTree = $derived.by(() => {
+    const sorted = prepareEntries(entries);
+    if (treeEnabled && expanded.size > 0) {
+      return flattenTree(sorted, expanded, expandedChildren, prepareEntries);
+    }
+    const ordered =
+      groupBy !== "none" && (view === "grid" || view === "list" || !!resultView || !!search)
+        ? orderEntriesByGroup(sorted, groupBy)
+        : sorted;
+    return {
+      entries: ordered,
+      depths: {} as Record<string, number>,
+      parents: {} as Record<string, string>,
+    };
   });
+
+  let visible = $derived(visibleTree.entries);
+  let treeDepths = $derived(visibleTree.depths);
+  let treeParents = $derived(visibleTree.parents);
 
   let selectionStats = $derived(selectionFileBytes(visible, selection, cursor));
   let currentDrive = $derived(noFolder ? null : driveForPath(path, driveSpace.drives));
@@ -3870,6 +3920,15 @@
         case "ArrowUp":
           return () => moveCursor(-row, shift);
         case "ArrowRight":
+          if (treeEnabled && !shift) {
+            const here = cursor >= 0 ? visible[cursor] : null;
+            if (here?.isDir) {
+              if (!expanded.has(here.path)) return () => void toggleExpand(here);
+              const next = visible[cursor + 1];
+              if (next && treeParents[next.path] === here.path) return () => moveCursor(1, false);
+            }
+            return null;
+          }
           if (inColumns) {
             // Into the folder the cursor is on, as in Finder.
             const here = cursor >= 0 ? visible[cursor] : null;
@@ -3877,6 +3936,16 @@
           }
           return grid || inGallery ? () => moveCursor(1, shift) : null;
         case "ArrowLeft":
+          if (treeEnabled && !shift) {
+            const here = cursor >= 0 ? visible[cursor] : null;
+            if (here?.isDir && expanded.has(here.path)) return () => void toggleExpand(here);
+            const parentPath = here ? treeParents[here.path] : undefined;
+            if (parentPath) {
+              const idx = visible.findIndex((item) => item.path === parentPath);
+              if (idx >= 0) return () => selectOnly(idx);
+            }
+            return null;
+          }
           if (inColumns) {
             const up = parentOf(path);
             return up && !shift ? () => goSelect(up, path) : null;
@@ -3976,6 +4045,78 @@
     );
   }
 
+  /** Opt-in Vim navigation (`j/k/h/l`, `gg`/`G`, `/`) when enabled in Settings. */
+  let vimPendingG = false;
+  let vimGTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function clearVimG() {
+    vimPendingG = false;
+    clearTimeout(vimGTimer);
+  }
+
+  function vimShortcut(e: KeyboardEvent): Action | null {
+    if (!settings.vimNavigation || e.ctrlKey || e.metaKey || e.altKey) return null;
+    const hit = matchVimKey(e.key, e.shiftKey, vimPendingG);
+    if (!hit) {
+      if (vimPendingG) clearVimG();
+      return null;
+    }
+    if (hit.kind === "wait-g") {
+      return () => {
+        vimPendingG = true;
+        clearTimeout(vimGTimer);
+        vimGTimer = setTimeout(() => (vimPendingG = false), 600);
+      };
+    }
+    clearVimG();
+    const inColumns = view === "columns" && !resultView && !search && !place;
+    const inGallery = view === "gallery" && !resultView && !search;
+    const grid = view === "grid" || (view === "gallery" && !inGallery);
+    const row = grid ? (fileView?.columns() ?? 1) : 1;
+    switch (hit.kind) {
+      case "down":
+        return () => moveCursor(row, hit.extend);
+      case "up":
+        return () => moveCursor(-row, hit.extend);
+      case "top":
+        return () => moveCursor(-visible.length, hit.extend);
+      case "bottom":
+        return () => moveCursor(visible.length, hit.extend);
+      case "filter":
+        return !place && !resultView ? openSearch : null;
+      case "left":
+        if (treeEnabled) {
+          const here = cursor >= 0 ? visible[cursor] : null;
+          if (here?.isDir && expanded.has(here.path)) return () => void toggleExpand(here);
+          const parentPath = here ? treeParents[here.path] : undefined;
+          if (parentPath) {
+            const idx = visible.findIndex((item) => item.path === parentPath);
+            if (idx >= 0) return () => selectOnly(idx);
+          }
+        }
+        if (inColumns) {
+          const up = parentOf(path);
+          return up ? () => goSelect(up, path) : null;
+        }
+        return grid || inGallery ? () => moveCursor(-1, false) : goUp;
+      case "right":
+        if (treeEnabled) {
+          const here = cursor >= 0 ? visible[cursor] : null;
+          if (here?.isDir) {
+            if (!expanded.has(here.path)) return () => void toggleExpand(here);
+            const next = visible[cursor + 1];
+            if (next && treeParents[next.path] === here.path) return () => moveCursor(1, false);
+          }
+        }
+        if (inColumns) {
+          const here = cursor >= 0 ? visible[cursor] : null;
+          return here?.isDir ? () => goSelect(here.path, null) : null;
+        }
+        if (grid || inGallery) return () => moveCursor(1, false);
+        return cursor >= 0 ? () => open(visible[cursor]) : null;
+    }
+  }
+
   function onkeydown(e: KeyboardEvent) {
     // The webview would reload the page, losing every tab and its state.
     if (e.key === "F5") e.preventDefault();
@@ -3988,6 +4129,11 @@
       return;
     }
     const target = e.target as HTMLElement;
+    const typing =
+      target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.tagName === "SELECT" ||
+      target.isContentEditable;
     // File shortcuts don't apply while renaming or typing, or on a keyboard-focused tab
     // (it handles its own keys).
     // On Storage, Cleanup and Settings only Alt+arrows, for history, still reach the list.
@@ -3995,9 +4141,9 @@
       !renaming &&
       !sideActive &&
       (!place || inBin || (e.altKey && e.key.startsWith("Arrow"))) &&
-      target.tagName !== "INPUT" &&
+      !typing &&
       !target.closest?.("[role=tablist]");
-    const action = tabShortcut(e) ?? (fileKeys ? fileShortcut(e) : null);
+    const action = tabShortcut(e) ?? (fileKeys ? (fileShortcut(e) ?? vimShortcut(e)) : null);
     if (!action) return;
     e.preventDefault();
     action();
@@ -4511,6 +4657,10 @@
               {groupBy}
               onstartrename={(e) => (renaming = e.path)}
               gitStatus={gitInfo?.entries}
+              {treeEnabled}
+              {expanded}
+              depths={treeDepths}
+              ontoggleexpand={toggleExpand}
             />
             {@render blank()}
           </div>
