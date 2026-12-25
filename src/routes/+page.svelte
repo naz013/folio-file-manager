@@ -173,6 +173,7 @@
   import TabBar from "$lib/components/TabBar.svelte";
   import Toolbar, { type View } from "$lib/components/Toolbar.svelte";
   import { isPinned, pinName, slotOver } from "$lib/favorites";
+  import { GROUP_OPTIONS, orderEntriesByGroup, type GroupBy } from "$lib/grouping";
   import { DEFAULT_COL_WIDTHS, type OptionalColumn } from "$lib/listColumns";
   import { SCALE_STOPS, nearestStop } from "$lib/gridScale";
   import { driveForPath, selectionFileBytes } from "$lib/statusBar";
@@ -299,6 +300,8 @@
     collapsed: string[];
     /** How this tab orders its list. */
     sort: SortState;
+    /** Optional grouping mode for Grid/List views in this tab. */
+    group?: GroupBy;
   }
   interface TabMemory {
     back: string[];
@@ -317,6 +320,12 @@
 
   function setView(next: View) {
     if (tabs[active]) tabs[active].view = next;
+  }
+
+  let groupBy = $derived<GroupBy>(tabs[active]?.group ?? "none");
+
+  function setGroupBy(next: GroupBy) {
+    if (tabs[active]) tabs[active].group = next;
   }
 
   /** Folds a sidebar section away, or opens it again, in the active tab only. */
@@ -599,8 +608,8 @@
   /** Sizes of the folders shown, from the scan cache; empty where nothing was scanned. */
   let folderSizes = $state<Record<string, number>>({});
   let quickMatch = $derived(quickMatcher(quick));
-  let visible = $derived(
-    sortEntries(
+  let visible = $derived.by(() => {
+    const sorted = sortEntries(
       entries.filter(
         (e) =>
           (settings.showHidden || !e.hidden) &&
@@ -610,8 +619,11 @@
       sort,
       (p) => folderSizes[sizeKey(p)],
       !search,
-    ),
-  );
+    );
+    return groupBy !== "none" && (view === "grid" || view === "list" || !!resultView || !!search)
+      ? orderEntriesByGroup(sorted, groupBy)
+      : sorted;
+  });
 
   let selectionStats = $derived(selectionFileBytes(visible, selection, cursor));
   let currentDrive = $derived(noFolder ? null : driveForPath(path, driveSpace.drives));
@@ -927,8 +939,13 @@
   }
 
   /** Closed tabs in this window, newest last (for Ctrl+Shift+T / "Reopen closed tab"). */
-  const closedTabs: { path: string; view: View | null; collapsed: string[]; sort: SortState }[] =
-    [];
+  const closedTabs: {
+    path: string;
+    view: View | null;
+    collapsed: string[];
+    sort: SortState;
+    group?: GroupBy;
+  }[] = [];
   const CLOSED_TAB_LIMIT = 20;
   /** Drive or folder to inspect when opening Storage breakdown from a drive context menu. */
   let storageStart = $state("");
@@ -952,6 +969,7 @@
     copy.view = src.view;
     copy.collapsed = [...src.collapsed];
     copy.sort = { ...src.sort };
+    copy.group = src.group;
     tabs.splice(index + 1, 0, copy);
     if (index < active) active++;
     activate(index + 1);
@@ -965,6 +983,7 @@
     restored.view = last.view;
     restored.collapsed = [...last.collapsed];
     restored.sort = { ...last.sort };
+    restored.group = last.group;
     tabs.splice(active + 1, 0, restored);
     activate(active + 1);
   }
@@ -1010,6 +1029,7 @@
       view: tab.view,
       collapsed: [...tab.collapsed],
       sort: { ...tab.sort },
+      group: tab.group,
     });
     if (closedTabs.length > CLOSED_TAB_LIMIT) closedTabs.shift();
   }
@@ -2804,6 +2824,15 @@
       ...PALETTES.flatMap((p) =>
         action(`Palette: ${p.name}`, undefined, () => choosePalette(p.id), palette !== p.id),
       ),
+      ...GROUP_OPTIONS.flatMap(([key, label]) =>
+        action(
+          `Group by: ${label}`,
+          undefined,
+          () => setGroupBy(key),
+          !noFolder && (view === "grid" || view === "list") && groupBy !== key,
+        ),
+      ),
+      ...action("Reopen closed tab", hintFor("tabReopen"), reopenTab, closedTabs.length > 0),
       ...action("Settings", hintFor("settings"), () => showScreen(SETTINGS_PATH)),
       ...action("Keyboard shortcuts", hintFor("shortcuts"), () => (shortcutsOpen = true)),
       ...action("Help", hintFor("help"), () => (helpOpen = true)),
@@ -3452,6 +3481,19 @@
           },
         ],
       },
+      ...(view === "grid" || view === "list"
+        ? [
+            {
+              label: "Group by",
+              icon: "layers" as const,
+              submenu: GROUP_OPTIONS.map(([key, label]) => ({
+                label,
+                checked: groupBy === key,
+                run: () => setGroupBy(key),
+              })),
+            },
+          ]
+        : []),
       {
         label: "View",
         icon: "grid",
@@ -4334,6 +4376,8 @@
               folderSize={(p) => folderSizes[sizeKey(p)]}
               cursorIndex={cursor}
               onheadercontextmenu={openListHeaderMenu}
+              {groupBy}
+              onstartrename={(e) => (renaming = e.path)}
             />
             {@render blank()}
           </div>

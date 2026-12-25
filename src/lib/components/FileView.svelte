@@ -19,10 +19,18 @@
 </script>
 
 <script lang="ts">
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import type { Entry } from "$lib/api/fs";
   import { fadeIn } from "$lib/animate";
   import { formatDate, formatSize } from "$lib/format";
+  import {
+    GROUP_HEADER_H,
+    groupItemTop,
+    layoutGroups,
+    partitionGroups,
+    type GroupBy,
+    type GroupSection,
+  } from "$lib/grouping";
   import {
     DEFAULT_SCALE,
     MAX_SCALE,
@@ -50,6 +58,7 @@
   import type { SortKey, SortState } from "$lib/sort";
   import { SORT_HEADERS as headers } from "$lib/sort";
   import FolderIcon from "./FolderIcon.svelte";
+  import Icon from "./Icon.svelte";
   import Thumbnail from "./Thumbnail.svelte";
   import type { View } from "./Toolbar.svelte";
 
@@ -79,11 +88,17 @@
     folderSize,
     cursorIndex = -1,
     onheadercontextmenu,
+    groupBy = "none",
+    onstartrename,
   }: {
     /** The item the keyboard is on (an index into `entries`), for screen readers; -1 for none. */
     cursorIndex?: number;
     /** Right-click on the list column header row (show/hide columns, reset widths). */
     onheadercontextmenu?: (e: MouseEvent) => void;
+    /** Optional grouping mode for sections inside the virtualized scroller. */
+    groupBy?: GroupBy;
+    /** Slow-click on an already-single-selected item's name enters inline rename. */
+    onstartrename?: (entry: Entry) => void;
     /** The selection a rubber band drawn over the empty space gives: these paths. */
     onband: (paths: string[]) => void;
     /** What the list is ordered by, shown on the column headers. */
@@ -322,22 +337,132 @@
       },
     };
   }
+  /** Collapsed section labels when `groupBy !== "none"`. */
+  let collapsedGroups = $state<string[]>([]);
+
+  $effect(() => {
+    void groupBy;
+    untrack(() => {
+      collapsedGroups = [];
+    });
+  });
+
+  function toggleGroup(sec: GroupSection) {
+    clearRenameTimer();
+    const collapsing = !collapsedGroups.includes(sec.label);
+    if (collapsing && renaming && sec.indices.some((i) => entries[i]?.path === renaming)) {
+      oncancelrename();
+    }
+    collapsedGroups = collapsing
+      ? [...collapsedGroups, sec.label]
+      : collapsedGroups.filter((g) => g !== sec.label);
+  }
+
+  // Stage 1: O(N) partition runs only when `entries` or `groupBy` changes; guarded on `none`
+  // so ungrouped folders subscribe to zero layout/entry signals here.
+  let groupPartition = $derived(groupBy === "none" ? null : partitionGroups(entries, groupBy));
+  // Stage 2: O(<= 8) layout updates cheaply on zoom, resize, or collapse.
+  let groupLayout = $derived(
+    groupPartition
+      ? layoutGroups(groupPartition, new Set(collapsedGroups), cols, rowH, padY)
+      : null,
+  );
+
   let rows = $derived(Math.ceil(entries.length / cols));
+  let canvasHeight = $derived(groupLayout ? groupLayout.totalHeight : padY * 2 + rows * rowH);
   let firstRow = $derived(Math.max(0, Math.floor((scrollTop - padY) / rowH) - OVERSCAN));
   let lastRow = $derived(Math.min(rows, Math.ceil((scrollTop + height - padY) / rowH) + OVERSCAN));
-  let visible = $derived(
-    entries
-      .slice(firstRow * cols, lastRow * cols)
-      .map((entry, i) => ({ entry, index: firstRow * cols + i })),
-  );
+
+  let visibleGroups = $derived.by<GroupSection[]>(() => {
+    if (!groupLayout) return [];
+    const minY = scrollTop - rowH * OVERSCAN;
+    const maxY = scrollTop + height + rowH * OVERSCAN;
+    return groupLayout.sections.filter((s) => s.headerY + s.height >= minY && s.headerY <= maxY);
+  });
+
+  let visible = $derived.by<
+    { entry: Entry; index: number; top: number; col: number; zebra: boolean }[]
+  >(() => {
+    if (!groupLayout) {
+      return entries.slice(firstRow * cols, lastRow * cols).map((entry, i) => {
+        const index = firstRow * cols + i;
+        return {
+          entry,
+          index,
+          top: padY + Math.floor(index / cols) * rowH,
+          col: index % cols,
+          zebra: index % 2 === 1,
+        };
+      });
+    }
+    const minY = scrollTop - rowH * OVERSCAN;
+    const maxY = scrollTop + height + rowH * OVERSCAN;
+    const out: { entry: Entry; index: number; top: number; col: number; zebra: boolean }[] = [];
+    for (const sec of visibleGroups) {
+      if (sec.collapsed) continue;
+      const totalRows = Math.ceil(sec.indices.length / cols);
+      const r0 = Math.max(0, Math.floor((minY - sec.itemsY) / rowH));
+      const r1 = Math.min(totalRows, Math.ceil((maxY - sec.itemsY) / rowH));
+      const start = r0 * cols;
+      const end = Math.min(sec.indices.length, r1 * cols);
+      for (let k = start; k < end; k++) {
+        const index = sec.indices[k];
+        out.push({
+          entry: entries[index],
+          index,
+          top: sec.itemsY + Math.floor(k / cols) * rowH,
+          col: k % cols,
+          zebra: k % 2 === 1,
+        });
+      }
+    }
+    return out;
+  });
 
   /** The cursor's item exists in the page right now (the list shows only a window of it). */
   const cursorShown = $derived(
     cursorIndex >= 0 &&
       cursorIndex < entries.length &&
-      cursorIndex >= firstRow * cols &&
-      cursorIndex < lastRow * cols,
+      (groupLayout
+        ? visible.some((v) => v.index === cursorIndex)
+        : cursorIndex >= firstRow * cols && cursorIndex < lastRow * cols),
   );
+
+  /** Timer for slow-click inline rename (cancelled on double-click, drag, or unmount). */
+  let renameTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearRenameTimer() {
+    if (renameTimer) {
+      clearTimeout(renameTimer);
+      renameTimer = null;
+    }
+  }
+
+  onDestroy(clearRenameTimer);
+
+  function scheduleSlowRename(entry: Entry, e: MouseEvent) {
+    clearRenameTimer();
+    if (
+      !onstartrename ||
+      e.button !== 0 ||
+      e.detail !== 1 ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.shiftKey ||
+      renaming === entry.path
+    ) {
+      return;
+    }
+    if (selection.size === 1 && selection.has(entry.path)) {
+      const targetPath = entry.path;
+      renameTimer = setTimeout(() => {
+        renameTimer = null;
+        if (selection.size === 1 && selection.has(targetPath) && renaming !== targetPath) {
+          onstartrename(entry);
+        }
+      }, 450);
+    }
+  }
 
   export function columns(): number {
     return cols;
@@ -354,8 +479,10 @@
   }
 
   export function scrollToIndex(index: number) {
-    const top = padY + Math.floor(index / cols) * rowH;
-    if (top < scroller.scrollTop) scroller.scrollTop = top - padY;
+    const top = groupLayout
+      ? groupItemTop(groupLayout, index, cols, rowH)
+      : padY + Math.floor(index / cols) * rowH;
+    if (top < scroller.scrollTop) scroller.scrollTop = Math.max(0, top - padY);
     else if (top + rowH > scroller.scrollTop + height)
       scroller.scrollTop = top + rowH - height + padY;
   }
@@ -369,11 +496,12 @@
   }
 
   function backgroundClick(e: MouseEvent) {
+    clearRenameTimer();
     if (banded) {
       banded = false;
       return;
     }
-    if (!(e.target as HTMLElement).closest(".tile, .row")) onbackgroundclick();
+    if (!(e.target as HTMLElement).closest(".tile, .row, .group-head")) onbackgroundclick();
   }
 
   /** The point under the pointer in canvas coordinates. */
@@ -383,6 +511,7 @@
   }
 
   function bandDown(e: PointerEvent) {
+    clearRenameTimer();
     // Only the empty space starts a band, and not the scrollbar.
     const bare = e.target === scroller || e.target === canvas;
     if (e.button !== 0 || !bare || e.offsetX > scroller.clientWidth) return;
@@ -397,11 +526,34 @@
   /** The items a rectangle touches, from the layout alone, so no item needs to be on screen. */
   function indicesIn(left: number, top: number, right: number, bottom: number): number[] {
     const found: number[] = [];
+    const itemH = grid ? tile.h : ROW_H;
+    if (groupLayout) {
+      for (const sec of groupLayout.sections) {
+        if (sec.collapsed) continue;
+        if (bottom < sec.itemsY || top > sec.headerY + sec.height) continue;
+        const secRows = Math.ceil(sec.indices.length / cols);
+        const first = Math.max(0, Math.floor((top - sec.itemsY) / rowH));
+        const last = Math.min(secRows - 1, Math.floor((bottom - sec.itemsY) / rowH));
+        for (let r = first; r <= last; r++) {
+          const itemTop = sec.itemsY + r * rowH;
+          if (bottom < itemTop || top > itemTop + itemH) continue;
+          for (let c = 0; c < cols; c++) {
+            if (grid) {
+              const itemLeft = padX + c * (tile.w + GAP_X);
+              if (right < itemLeft || left > itemLeft + tile.w) continue;
+            }
+            const k = r * cols + c;
+            if (k < sec.indices.length) found.push(sec.indices[k]);
+          }
+        }
+      }
+      return found;
+    }
     const first = Math.max(0, Math.floor((top - padY) / rowH));
     const last = Math.min(rows - 1, Math.floor((bottom - padY) / rowH));
     for (let r = first; r <= last; r++) {
       const itemTop = padY + r * rowH;
-      if (bottom < itemTop || top > itemTop + (grid ? tile.h : ROW_H)) continue;
+      if (bottom < itemTop || top > itemTop + itemH) continue;
       for (let c = 0; c < cols; c++) {
         if (grid) {
           const itemLeft = padX + c * (tile.w + GAP_X);
@@ -472,12 +624,10 @@
     bandStart = null;
   }
 
-  function position(index: number) {
-    const row = Math.floor(index / cols);
-    const col = index % cols;
+  function positionAt(top: number, col: number) {
     return grid
-      ? `top:${padY + row * rowH}px;left:${padX + col * (tile.w + GAP_X)}px;width:${tile.w}px;height:${tile.h}px`
-      : `top:${padY + row * rowH}px;left:${padX}px;right:${padX}px;height:${ROW_H}px`;
+      ? `top:${top}px;left:${padX + col * (tile.w + GAP_X)}px;width:${tile.w}px;height:${tile.h}px`
+      : `top:${top}px;left:${padX}px;right:${padX}px;height:${ROW_H}px`;
   }
 
   function pointerDown(e: PointerEvent, entry: Entry) {
@@ -491,6 +641,7 @@
       return;
     }
     if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < DRAG_THRESHOLD) return;
+    clearRenameTimer();
     const { entry } = press;
     press = null;
     ondragout(selection.has(entry.path) ? [...selection] : [entry.path]);
@@ -682,7 +833,7 @@
     onbackgroundcontextmenu(e);
   }}
 >
-  <div class="canvas" bind:this={canvas} style:height="{padY * 2 + rows * rowH}px">
+  <div class="canvas" bind:this={canvas} style:height="{canvasHeight}px">
     {#if band}
       <div
         class="band"
@@ -692,29 +843,63 @@
         style:height="{Math.abs(band.y1 - band.y0)}px"
       ></div>
     {/if}
-    {#each visible as { entry, index } (entry.path)}
+    {#each visibleGroups as sec (sec.label)}
+      <button
+        type="button"
+        class="group-head"
+        aria-expanded={!sec.collapsed}
+        style="top:{sec.headerY}px;left:{padX}px;width:calc(100% - {padX *
+          2}px);height:{GROUP_HEADER_H}px"
+        onkeydown={(e) => {
+          if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+        }}
+        onclick={(e) => {
+          e.stopPropagation();
+          toggleGroup(sec);
+        }}
+      >
+        <span class="group-chevron" class:folded={sec.collapsed}>
+          <Icon name="chevronDown" size={12} />
+        </span>
+        <span class="group-title">{sec.label}</span>
+        <span class="group-count">{sec.indices.length}</span>
+      </button>
+    {/each}
+    {#each visible as { entry, index, top, col, zebra } (entry.path)}
       {@const selected = selection.has(entry.path)}
       <!-- Keyboard navigation for items is handled at window level in +page.svelte. -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <div
         class={grid ? "tile" : "row"}
-        class:zebra={!grid && index % 2 === 1}
+        class:zebra={!grid && zebra}
         class:selected
         class:cut={cut.has(entry.path)}
         class:drop={dropTarget === entry.path}
         class:springing={springPath === entry.path}
-        style="{position(index)};--spring-ms:{springMs}ms"
+        style="{positionAt(top, col)};--spring-ms:{springMs}ms"
         data-drop-path={entry.isDir ? entry.path : undefined}
         id="file-{index}"
         role="option"
         tabindex="-1"
         aria-selected={selected}
-        onclick={(e) => onitemclick(index, e)}
-        ondblclick={() => onopen(entry)}
+        onclick={(e) => {
+          const wasSingle = selection.size === 1 && selection.has(entry.path);
+          onitemclick(index, e);
+          if (wasSingle && (e.target as HTMLElement).closest(".name")) {
+            scheduleSlowRename(entry, e);
+          } else {
+            clearRenameTimer();
+          }
+        }}
+        ondblclick={() => {
+          clearRenameTimer();
+          onopen(entry);
+        }}
         onpointerdown={(e) => pointerDown(e, entry)}
         onmousedown={(e) => e.button === 1 && e.preventDefault()}
         onauxclick={(e) => e.button === 1 && entry.isDir && onopentab(entry.path)}
         oncontextmenu={(e) => {
+          clearRenameTimer();
           e.preventDefault();
           e.stopPropagation();
           onitemcontextmenu(index, e);
@@ -822,6 +1007,38 @@
   .tile,
   .row {
     position: absolute;
+  }
+
+  .group-head {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    padding: 0 var(--space-xs);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    font-size: var(--font-size-caption);
+    font-weight: var(--font-weight-semibold);
+    text-align: left;
+  }
+
+  .group-head:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .group-chevron {
+    display: flex;
+    transition: transform var(--duration-fast) var(--ease-standard);
+  }
+
+  .group-chevron.folded {
+    transform: rotate(-90deg);
+  }
+
+  .group-count {
+    color: var(--text-tertiary);
+    font-weight: var(--font-weight-medium);
   }
 
   .partial {
