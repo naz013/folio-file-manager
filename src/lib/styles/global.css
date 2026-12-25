@@ -34,7 +34,7 @@ button {
   cursor: default;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
-    box-shadow var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard),
     opacity var(--duration-fast) var(--ease-standard);
 }
 
@@ -79,6 +79,7 @@ button:is(.primary, .done, .apply, .go, .add):hover:not(:disabled, [aria-disable
 button:is(.primary, .done, .apply, .go, .add):active:not(:disabled, [aria-disabled="true"]) {
   box-shadow: none;
   background-color: var(--accent-pressed);
+  transform: scale(var(--press-scale));
 }
 
 button.danger-fill {
@@ -94,6 +95,7 @@ button.danger-fill:where(:hover:not(:disabled, [aria-disabled="true"])) {
 button.danger-fill:where(:active:not(:disabled, [aria-disabled="true"])) {
   box-shadow: none;
   background-color: var(--bg-danger-pressed);
+  transform: scale(var(--press-scale));
 }
 
 button:disabled,
@@ -155,6 +157,11 @@ button[aria-disabled="true"] {
    The spring ring below is not decoration: it shows how long until a folder opens, so it keeps
    its timing. The two rules are the same; a media query cannot be combined with an attribute. */
 @media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) {
+    --press-scale: 1;
+    --tile-press-scale: 1;
+  }
+
   :root:not([data-motion="full"]) *,
   :root:not([data-motion="full"]) *::before,
   :root:not([data-motion="full"]) *::after {
@@ -167,6 +174,11 @@ button[aria-disabled="true"] {
   :root:not([data-motion="full"]) .springing::after {
     animation-duration: var(--spring-ms) !important;
   }
+}
+
+:root[data-motion="reduced"] {
+  --press-scale: 1;
+  --tile-press-scale: 1;
 }
 
 :root[data-motion="reduced"] *,

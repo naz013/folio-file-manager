@@ -106,6 +106,11 @@
     background: var(--bg-hover);
   }
 
+  .chip:active {
+    background: var(--bg-pressed);
+    transform: scale(var(--press-scale));
+  }
+
   .chip.on {
     border-color: var(--accent-default);
     background: var(--accent-subtle);
@@ -130,9 +135,16 @@
     text-decoration: underline;
   }
 
+  .close {
+    border-radius: var(--radius-md);
+  }
+
   .close:hover {
     background: var(--bg-hover);
-    border-radius: var(--radius-md);
+  }
+
+  .close:active {
+    background: var(--bg-pressed);
   }
 
   .status {

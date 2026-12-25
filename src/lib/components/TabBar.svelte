@@ -290,6 +290,10 @@
     background: var(--bg-hover);
   }
 
+  .tab:active:not(.active) {
+    background: var(--bg-pressed);
+  }
+
   .tab:focus-visible {
     outline: 2px solid var(--accent-default);
     outline-offset: -2px;
@@ -348,6 +352,11 @@
   .new:hover {
     background: var(--bg-hover);
     color: var(--text-primary);
+  }
+
+  .new:active {
+    background: var(--bg-pressed);
+    transform: scale(var(--press-scale));
   }
 
   .spacer {

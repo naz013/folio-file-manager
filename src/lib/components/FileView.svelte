@@ -724,7 +724,16 @@
     width: var(--thumb-w, 112px);
     height: var(--thumb-h, 88px);
     border-radius: 10px;
-    transition: background-color var(--duration-fast) var(--ease-standard);
+    transition: transform var(--duration-fast) var(--ease-standard);
+  }
+
+  .tile:hover:not(.selected) .thumb {
+    background: var(--bg-hover);
+  }
+
+  .tile:active .thumb {
+    background: var(--bg-pressed);
+    transform: scale(var(--tile-press-scale));
   }
 
   .tile.selected .thumb,
@@ -816,7 +825,6 @@
   .row {
     padding: 0 10px;
     border-radius: 7px;
-    transition: background-color var(--duration-fast) var(--ease-standard);
   }
 
   .row .name {
@@ -832,6 +840,14 @@
 
   .row.zebra {
     background: var(--bg-subtle);
+  }
+
+  .row:hover:not(.selected) {
+    background: var(--bg-hover);
+  }
+
+  .row:active:not(.selected) {
+    background: var(--bg-pressed);
   }
 
   .row.drop {

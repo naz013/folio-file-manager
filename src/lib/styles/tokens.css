@@ -149,6 +149,8 @@
   --ease-emphasized: cubic-bezier(0.05, 0.7, 0.1, 1);
   --motion-shift: 6px;
   --motion-scale: 0.97;
+  --press-scale: 0.97;
+  --tile-press-scale: 0.985;
 
   --scrim: rgb(0 0 0 / 0.35);
   --scrim-strong: rgb(0 0 0 / 0.55);

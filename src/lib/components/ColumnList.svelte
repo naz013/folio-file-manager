@@ -251,8 +251,12 @@
     user-select: none;
   }
 
-  .row:hover {
+  .row:hover:not(.selected) {
     background: var(--bg-hover);
+  }
+
+  .row:active:not(.selected) {
+    background: var(--bg-pressed);
   }
 
   /* The way in, in a column the keyboard isn't in, is marked softer than a selection. */

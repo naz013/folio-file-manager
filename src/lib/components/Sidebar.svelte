@@ -545,6 +545,10 @@
     background: var(--bg-hover);
   }
 
+  .item:active:not(.selected) {
+    background: var(--bg-pressed);
+  }
+
   .item.selected {
     background: var(--bg-hover);
     color: var(--accent-default);

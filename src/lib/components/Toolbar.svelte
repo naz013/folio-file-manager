@@ -479,6 +479,11 @@
     background: var(--bg-hover);
   }
 
+  .icon-btn:active:not(:disabled) {
+    background: var(--bg-pressed);
+    transform: scale(var(--press-scale));
+  }
+
   .icon-btn.on {
     background: var(--bg-selected);
     color: var(--text-primary);
@@ -510,6 +515,10 @@
   .sep.open {
     background: var(--bg-hover);
     color: var(--text-primary);
+  }
+
+  .sep:active {
+    background: var(--bg-pressed);
   }
 
   .tagview {
@@ -625,6 +634,10 @@
     background: var(--bg-hover);
   }
 
+  .crumb:active {
+    background: var(--bg-pressed);
+  }
+
   .crumb.drop {
     background: var(--accent-subtle);
   }
@@ -649,6 +662,10 @@
     height: 26px;
     border-radius: 7px;
     color: var(--text-secondary);
+  }
+
+  .switcher button:active:not(.active) {
+    background: var(--bg-pressed);
   }
 
   .switcher button.active {

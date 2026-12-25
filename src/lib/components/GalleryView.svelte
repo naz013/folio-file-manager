@@ -378,10 +378,16 @@
     overflow: hidden;
     cursor: default;
     user-select: none;
+    transition: transform var(--duration-fast) var(--ease-standard);
   }
 
-  .tile:hover {
+  .tile:hover:not(.selected) {
     background: var(--bg-hover);
+  }
+
+  .tile:active {
+    background: var(--bg-pressed);
+    transform: translateY(-50%) scale(var(--press-scale));
   }
 
   .tile.selected {
