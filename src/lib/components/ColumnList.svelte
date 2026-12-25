@@ -206,7 +206,7 @@
             ondblclick={(e) => e.stopPropagation()}
           />
         {:else}
-          <span class="name">{entry.name}</span>
+          <span class="name" title={entry.name}>{entry.name}</span>
         {/if}
         {#if entry.isDir}<span class="more" aria-hidden="true"
             ><Icon name="chevronRight" size={12} stroke={2} /></span

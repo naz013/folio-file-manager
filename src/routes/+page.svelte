@@ -173,6 +173,7 @@
   import TabBar from "$lib/components/TabBar.svelte";
   import Toolbar, { type View } from "$lib/components/Toolbar.svelte";
   import { isPinned, pinName, slotOver } from "$lib/favorites";
+  import { DEFAULT_COL_WIDTHS, type OptionalColumn } from "$lib/listColumns";
   import { SCALE_STOPS, nearestStop } from "$lib/gridScale";
   import { driveForPath, selectionFileBytes } from "$lib/statusBar";
   import { createSpring } from "$lib/spring";
@@ -3085,6 +3086,47 @@
     );
   }
 
+  function openListHeaderMenu(e: MouseEvent) {
+    const toggle = (key: OptionalColumn) => {
+      const cur = settings.listColumns;
+      const hidden = cur.hidden.includes(key)
+        ? cur.hidden.filter((c) => c !== key)
+        : [...cur.hidden, key];
+      updateSettings({ listColumns: { ...cur, hidden } });
+    };
+    const hidden = settings.listColumns.hidden;
+    openMenu(
+      [
+        {
+          label: "Kind",
+          checked: !hidden.includes("kind"),
+          run: () => toggle("kind"),
+        },
+        {
+          label: "Date modified",
+          checked: !hidden.includes("modified"),
+          run: () => toggle("modified"),
+        },
+        {
+          label: "Size",
+          checked: !hidden.includes("size"),
+          run: () => toggle("size"),
+        },
+        "separator",
+        {
+          label: "Reset column widths",
+          icon: "refresh",
+          run: () =>
+            updateSettings({
+              listColumns: { ...settings.listColumns, widths: { ...DEFAULT_COL_WIDTHS } },
+            }),
+        },
+      ],
+      e.clientX,
+      e.clientY,
+    );
+  }
+
   function openCrumbMenu(crumbPath: string, e: MouseEvent) {
     const pinned = isPinned(settings.pinnedFolders, crumbPath);
     openMenu(
@@ -4291,6 +4333,7 @@
               onsort={sortBy}
               folderSize={(p) => folderSizes[sizeKey(p)]}
               cursorIndex={cursor}
+              onheadercontextmenu={openListHeaderMenu}
             />
             {@render blank()}
           </div>

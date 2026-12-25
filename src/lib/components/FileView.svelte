@@ -36,6 +36,15 @@
     type Geometry,
   } from "$lib/gridScale";
   import { animatesList } from "$lib/motion";
+  import {
+    DEFAULT_COL_WIDTHS,
+    MAX_COL_WIDTH,
+    MIN_COL_WIDTH,
+    clampColWidth,
+    entryKindLabel,
+    listGridTemplate,
+    type OptionalColumn,
+  } from "$lib/listColumns";
   import { reducedMotion, settings, updateSettings } from "$lib/settings.svelte";
   import { createZoomEase, wheelFactor } from "$lib/zoom";
   import type { SortKey, SortState } from "$lib/sort";
@@ -69,9 +78,12 @@
     onsort,
     folderSize,
     cursorIndex = -1,
+    onheadercontextmenu,
   }: {
     /** The item the keyboard is on (an index into `entries`), for screen readers; -1 for none. */
     cursorIndex?: number;
+    /** Right-click on the list column header row (show/hide columns, reset widths). */
+    onheadercontextmenu?: (e: MouseEvent) => void;
     /** The selection a rubber band drawn over the empty space gives: these paths. */
     onband: (paths: string[]) => void;
     /** What the list is ordered by, shown on the column headers. */
@@ -491,6 +503,89 @@
     node.setSelectionRange(0, dot > 0 ? dot : entry.name.length);
   }
 
+  /** Live column width overrides while a resize handle is being dragged (committed on pointerup). */
+  let resizing = $state<{
+    key: OptionalColumn;
+    startX: number;
+    startW: number;
+    width: number;
+  } | null>(null);
+
+  let effectiveColumns = $derived(
+    resizing
+      ? {
+          ...settings.listColumns,
+          widths: { ...settings.listColumns.widths, [resizing.key]: resizing.width },
+        }
+      : settings.listColumns,
+  );
+  let showKind = $derived(!effectiveColumns.hidden.includes("kind"));
+  let showModified = $derived(!effectiveColumns.hidden.includes("modified"));
+  let showSize = $derived(!effectiveColumns.hidden.includes("size"));
+  let visibleHeaders = $derived(
+    headers.filter(([k]) => k === "name" || !effectiveColumns.hidden.includes(k as OptionalColumn)),
+  );
+  let headTemplate = $derived(listGridTemplate(effectiveColumns, false));
+  let rowTemplate = $derived(listGridTemplate(effectiveColumns, true));
+
+  function startResize(e: PointerEvent, key: OptionalColumn) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startW = settings.listColumns.widths[key];
+    resizing = { key, startX: e.clientX, startW, width: startW };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+
+  function moveResize(e: PointerEvent) {
+    if (!resizing) return;
+    // Pulling left widens the column (shrinking Name's 1fr track); pulling right narrows it.
+    resizing.width = clampColWidth(resizing.startW + (resizing.startX - e.clientX));
+  }
+
+  function endResize() {
+    if (!resizing) return;
+    const { key, width: w } = resizing;
+    resizing = null;
+    if (w !== settings.listColumns.widths[key]) {
+      updateSettings({
+        listColumns: {
+          ...settings.listColumns,
+          widths: { ...settings.listColumns.widths, [key]: w },
+        },
+      });
+    }
+  }
+
+  function resetColumn(key: OptionalColumn) {
+    updateSettings({
+      listColumns: {
+        ...settings.listColumns,
+        widths: { ...settings.listColumns.widths, [key]: DEFAULT_COL_WIDTHS[key] },
+      },
+    });
+  }
+
+  function resizeKey(e: KeyboardEvent, key: OptionalColumn) {
+    const step = e.shiftKey ? 32 : 16;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = e.key === "ArrowLeft" ? step : -step;
+      const next = clampColWidth(settings.listColumns.widths[key] + delta);
+      updateSettings({
+        listColumns: {
+          ...settings.listColumns,
+          widths: { ...settings.listColumns.widths, [key]: next },
+        },
+      });
+    } else if (e.key === "Enter" || e.key === "0") {
+      e.preventDefault();
+      e.stopPropagation();
+      resetColumn(key);
+    }
+  }
+
   function renameKey(e: KeyboardEvent, entry: Entry) {
     e.stopPropagation();
     const input = e.currentTarget as HTMLInputElement;
@@ -500,12 +595,47 @@
 </script>
 
 {#if !grid}
-  <div class="list-head" role="row" style:padding="0 {LIST_PAD_X + 10}px">
-    {#each headers as [key, label] (key)}
+  <div
+    class="list-head"
+    role="row"
+    tabindex="-1"
+    style:padding="0 {LIST_PAD_X + 10}px"
+    style:grid-template-columns={headTemplate}
+    oncontextmenu={(e) => {
+      if (!onheadercontextmenu) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onheadercontextmenu(e);
+    }}
+  >
+    {#each visibleHeaders as [key, label] (key)}
       <span
+        class="col-head"
         role="columnheader"
         aria-sort={sort.key === key ? (sort.desc ? "descending" : "ascending") : "none"}
       >
+        {#if key !== "name"}
+          <button
+            type="button"
+            class="col-resize"
+            role="slider"
+            aria-orientation="horizontal"
+            aria-label="Resize {label} column"
+            aria-valuenow={effectiveColumns.widths[key]}
+            aria-valuemin={MIN_COL_WIDTH}
+            aria-valuemax={MAX_COL_WIDTH}
+            title="Drag to resize; double-click to reset"
+            onpointerdown={(e) => startResize(e, key)}
+            onpointermove={moveResize}
+            onpointerup={endResize}
+            onpointercancel={() => (resizing = null)}
+            onkeydown={(e) => resizeKey(e, key)}
+            ondblclick={(e) => {
+              e.stopPropagation();
+              resetColumn(key);
+            }}
+          ></button>
+        {/if}
         <button
           class:num={key === "size"}
           class:active={sort.key === key}
@@ -527,7 +657,7 @@
   class:grid
   style={grid
     ? `--thumb-w:${tile.thumbW}px;--thumb-h:${tile.thumbH}px;--tile-name:${tile.thumbW + 8}px`
-    : undefined}
+    : `--list-row-cols:${rowTemplate}`}
   use:pinch
   role="listbox"
   aria-label="Files"
@@ -625,7 +755,7 @@
           />
         {:else}
           {@const dots = tagColors(entry.path)}
-          <span class="name"
+          <span class="name" title={entry.name}
             >{entry.name}{#if isPartial(entry.name)}<span
                 class="partial"
                 title="An unfinished copy made by Folio. It is left behind when a copy is stopped, and can be cleaned up from Cleanup."
@@ -637,15 +767,22 @@
         {/if}
 
         {#if !grid}
-          <span class="muted">{formatDate(entry.modified)}</span>
-          {@const folder = entry.isDir ? folderSize(entry.path) : undefined}
-          <span class="muted num"
-            >{entry.isDir
-              ? folder === undefined
-                ? "—"
-                : formatSize(folder)
-              : formatSize(entry.size)}</span
-          >
+          {#if showKind}
+            <span class="muted kind">{entryKindLabel(entry)}</span>
+          {/if}
+          {#if showModified}
+            <span class="muted">{formatDate(entry.modified)}</span>
+          {/if}
+          {#if showSize}
+            {@const folder = entry.isDir ? folderSize(entry.path) : undefined}
+            <span class="muted num"
+              >{entry.isDir
+                ? folder === undefined
+                  ? "—"
+                  : formatSize(folder)
+                : formatSize(entry.size)}</span
+            >
+          {/if}
         {/if}
       </div>
     {/each}
@@ -794,9 +931,33 @@
   .list-head,
   .row {
     display: grid;
-    grid-template-columns: 26px 1fr 190px 90px;
+    grid-template-columns: var(--list-row-cols, 26px minmax(140px, 1fr) 110px 180px 90px);
     align-items: center;
     column-gap: 10px;
+  }
+
+  .col-head {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    height: 100%;
+  }
+
+  .col-resize {
+    position: absolute;
+    left: -8px;
+    top: var(--space-xs);
+    bottom: var(--space-xs);
+    width: 6px;
+    cursor: col-resize;
+    border-radius: var(--radius-xs);
+  }
+
+  .col-resize:hover,
+  .col-resize:active {
+    background: var(--accent-default);
+    opacity: 0.6;
   }
 
   .list-head button {
@@ -805,6 +966,9 @@
     text-align: left;
     font: inherit;
     color: inherit;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .list-head button.num {
@@ -817,13 +981,18 @@
   }
 
   .list-head {
-    grid-template-columns: 1fr 190px 90px;
     height: 30px;
     flex-shrink: 0;
     border-bottom: 1px solid var(--border-default);
     font-size: var(--font-size-caption);
     font-weight: var(--font-weight-semibold);
     color: var(--text-tertiary);
+  }
+
+  .kind {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .row {

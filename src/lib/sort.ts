@@ -26,14 +26,17 @@ export function parseSort(value: string | undefined): SortState {
 
 export const SORT_HEADERS: [SortKey, string][] = [
   ["name", "Name"],
+  ["kind", "Kind"],
   ["modified", "Date modified"],
   ["size", "Size"],
 ];
 
-/** Lower-cased extension of a filename (without the dot), or "" if it has none. */
+/** Lower-cased extension of a filename (without the dot), aligned with `entryKindLabel`. */
 function extensionOf(name: string): string {
   const dot = name.lastIndexOf(".");
-  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  if (dot <= 0 || dot === name.length - 1) return "";
+  const ext = name.slice(dot + 1);
+  return ext.length <= 10 ? ext.toLowerCase() : "";
 }
 
 /** How a folder is named in the size cache: lower case, one kind of slash, none at the end. */

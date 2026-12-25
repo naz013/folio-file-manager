@@ -6,6 +6,7 @@
 
 import { movedBy, movedTo, pinKey, withPinned } from "$lib/favorites";
 import { DEFAULT_SCALE, readScale } from "$lib/gridScale";
+import { DEFAULT_LIST_COLUMNS, readListColumns, type ListColumns } from "$lib/listColumns";
 import { isMotion, motionReduced, type Motion } from "$lib/motion";
 import { cleanGrants, type Grant } from "$lib/plugins";
 
@@ -71,6 +72,8 @@ export interface Settings {
   lastSeenVersion: string;
   /** How much the interface animates; "system" follows the OS's reduced-motion choice. */
   motion: Motion;
+  /** Column widths and hidden optional columns for List view. */
+  listColumns: ListColumns;
 }
 
 export const DEFAULTS: Settings = {
@@ -99,6 +102,7 @@ export const DEFAULTS: Settings = {
   showHints: true,
   lastSeenVersion: "",
   motion: "system",
+  listColumns: DEFAULT_LIST_COLUMNS,
 };
 
 /** The allowed delay closest to `ms`, so a hand-edited value still shows in the list. */
@@ -168,6 +172,7 @@ function read(): Settings {
     showHints: saved.showHints !== false,
     lastSeenVersion: typeof saved.lastSeenVersion === "string" ? saved.lastSeenVersion : "",
     motion: isMotion(saved.motion) ? saved.motion : DEFAULTS.motion,
+    listColumns: readListColumns(saved.listColumns),
     pinnedFolders: Array.isArray(saved.pinnedFolders)
       ? saved.pinnedFolders.filter(
           (p, i, all): p is string => typeof p === "string" && !!p && all.indexOf(p) === i,
