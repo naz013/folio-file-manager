@@ -947,6 +947,9 @@
                 >incomplete copy</span
               >{/if}{#if dots.length}<span class="dots" title={dots.map((d) => d.name).join(", ")}
                 >{#each dots as d (d.name)}<i style:background={d.color}></i>{/each}</span
+              >{/if}{#if !grid && entry.snippet}<span
+                class="snippet"
+                title="Line {entry.line}: {entry.snippet}">L{entry.line}: {entry.snippet}</span
               >{/if}</span
           >
         {/if}
@@ -1050,6 +1053,18 @@
     font-size: var(--font-size-caption);
     vertical-align: middle;
     white-space: nowrap;
+  }
+
+  .snippet {
+    margin-left: var(--space-sm);
+    color: var(--text-tertiary);
+    font-family: var(--font-mono);
+    font-size: var(--font-size-caption);
+    white-space: nowrap;
+  }
+
+  .row.selected .snippet {
+    color: inherit;
   }
 
   .dots {

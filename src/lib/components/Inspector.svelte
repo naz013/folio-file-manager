@@ -250,6 +250,10 @@
       <dd>{formatDate(item.modified)}</dd>
       <dt>Where</dt>
       <dd class="path">{item.path}</dd>
+      {#if item.snippet}
+        <dt>Match (L{item.line})</dt>
+        <dd class="snippet">{item.snippet}</dd>
+      {/if}
     </dl>
     {#if !item.isDir && hasDetails(item.name)}
       {#key item.path}<ImageDetails path={item.path} layout="list" />{/key}
@@ -438,6 +442,14 @@
     text-align: right;
     overflow-wrap: anywhere;
     user-select: text;
+  }
+
+  dd.snippet {
+    text-align: left;
+    grid-column: 1 / -1;
+    font-family: var(--font-mono);
+    font-size: var(--font-size-caption);
+    color: var(--text-secondary);
   }
 
   .tags {

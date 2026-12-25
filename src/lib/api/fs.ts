@@ -17,6 +17,10 @@ export interface Entry {
   /** Milliseconds since the Unix epoch. */
   modified: number | null;
   hidden: boolean;
+  /** Optional 1-based line number from an in-file content search hit. */
+  line?: number;
+  /** Optional trimmed excerpt of the first matching line from content search. */
+  snippet?: string;
 }
 
 /** Wire format from Rust (`fs::Entry`): `[name, flags, size, modified]`. */
@@ -804,6 +808,8 @@ export interface SearchQuery {
   minSize: number | null;
   maxSize: number | null;
   hidden: boolean;
+  /** When true, search inside text files instead of matching filenames. */
+  contents?: boolean;
 }
 
 /** One message of a running search: more matches, or the end. */

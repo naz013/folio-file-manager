@@ -5,12 +5,21 @@ use crate::cleanup;
 use crate::fs::{self, Entry};
 use serde::Serialize;
 use std::fs as stdfs;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// A search stops after this many matches: more than a list can usefully show.
 pub const MAX_HITS: usize = 5_000;
+/// Files larger than this are skipped during in-file content search.
+pub const MAX_CONTENT_FILE_BYTES: u64 = 10 * 1024 * 1024;
+/// Leading bytes inspected for NUL bytes to skip binary files quickly.
+const BINARY_PROBE_BYTES: usize = 8 * 1024;
+/// Buffer size for streaming file reads and upper bound for a single line chunk.
+const MAX_LINE_BYTES: usize = 64 * 1024;
+/// Maximum characters returned in a matching line snippet.
+const MAX_SNIPPET_CHARS: usize = 140;
 
 /// Matches are sent when this many are ready, or when [`FLUSH_EVERY`] has passed.
 const BATCH: usize = 64;
@@ -32,6 +41,9 @@ pub struct Query {
     #[serde(default)]
     pub modified_since: Option<u64>,
     pub hidden: bool,
+    /// When true, search inside plain-text files instead of matching filenames.
+    #[serde(default)]
+    pub contents: bool,
 }
 
 /// One match, with what a listing row needs.
@@ -44,6 +56,12 @@ pub struct Hit {
     pub size: u64,
     pub modified: Option<u64>,
     pub hidden: bool,
+    /// First matching line (1-based) when `query.contents` is true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// Trimmed excerpt of the first matching line when `query.contents` is true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
 }
 
 /// How a search ended.
@@ -140,6 +158,178 @@ impl Matcher {
     }
 }
 
+/// Trims and bounds a matching line so IPC payloads and UI rows stay compact.
+fn format_snippet(line: &str) -> String {
+    let mut chars = line.trim().chars();
+    let mut out: String = chars.by_ref().take(MAX_SNIPPET_CHARS).collect();
+    if chars.next().is_some() {
+        out.push('…');
+    }
+    out
+}
+
+/// Allocation-free ASCII case-insensitive substring match with a UTF-8 fallback.
+fn line_matches(buf: &[u8], needle_lower: &str) -> bool {
+    if needle_lower.is_ascii() {
+        let needle = needle_lower.as_bytes();
+        return needle.is_empty()
+            || buf
+                .windows(needle.len())
+                .any(|w| w.eq_ignore_ascii_case(needle));
+    }
+    String::from_utf8_lossy(buf)
+        .to_lowercase()
+        .contains(needle_lower)
+}
+
+/// Streams `path` line by line for a case-insensitive match of `needle_lower`.
+/// Skips binary files (NUL byte in the leading probe), bounds reads to
+/// [`MAX_CONTENT_FILE_BYTES`] and line buffers to [`MAX_LINE_BYTES`], and checks `cancel`.
+fn find_in_file(path: &Path, needle_lower: &str, cancel: &AtomicBool) -> Option<(u32, String)> {
+    if needle_lower.is_empty() || needle_lower.len() > MAX_LINE_BYTES / 2 {
+        return None;
+    }
+    let file = stdfs::File::open(path).ok()?;
+    let mut reader = BufReader::with_capacity(MAX_LINE_BYTES, file.take(MAX_CONTENT_FILE_BYTES));
+    let probe = reader.fill_buf().ok()?;
+    if probe.is_empty() || probe[..probe.len().min(BINARY_PROBE_BYTES)].contains(&0) {
+        return None;
+    }
+
+    let overlap = needle_lower.len().saturating_sub(1);
+    let mut line_buf: Vec<u8> = Vec::new();
+    let mut line_no: u32 = 1;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let avail = reader.fill_buf().ok()?;
+        if avail.is_empty() {
+            if !line_buf.is_empty() && line_matches(&line_buf, needle_lower) {
+                return Some((line_no, format_snippet(&String::from_utf8_lossy(&line_buf))));
+            }
+            return None;
+        }
+        let mut offset = 0;
+        while offset < avail.len() {
+            if line_no.is_multiple_of(256) && cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            let slice = &avail[offset..];
+            if let Some(nl) = slice.iter().position(|&b| b == b'\n') {
+                let take = (MAX_LINE_BYTES.saturating_sub(line_buf.len())).min(nl);
+                line_buf.extend_from_slice(&slice[..take]);
+                if line_matches(&line_buf, needle_lower) {
+                    return Some((line_no, format_snippet(&String::from_utf8_lossy(&line_buf))));
+                }
+                // Check any remainder of a line that exceeded MAX_LINE_BYTES before the newline.
+                let mut pos = take;
+                while pos < nl {
+                    let keep = overlap.min(line_buf.len());
+                    line_buf.drain(..line_buf.len() - keep);
+                    let chunk = (MAX_LINE_BYTES.saturating_sub(line_buf.len())).min(nl - pos);
+                    line_buf.extend_from_slice(&slice[pos..pos + chunk]);
+                    if line_matches(&line_buf, needle_lower) {
+                        return Some((
+                            line_no,
+                            format_snippet(&String::from_utf8_lossy(&line_buf)),
+                        ));
+                    }
+                    pos += chunk;
+                }
+                line_buf.clear();
+                line_no = line_no.saturating_add(1);
+                offset += nl + 1;
+            } else {
+                let space = MAX_LINE_BYTES.saturating_sub(line_buf.len());
+                let take = space.min(slice.len());
+                line_buf.extend_from_slice(&slice[..take]);
+                offset += take;
+                if line_buf.len() >= MAX_LINE_BYTES {
+                    if line_matches(&line_buf, needle_lower) {
+                        return Some((
+                            line_no,
+                            format_snippet(&String::from_utf8_lossy(&line_buf)),
+                        ));
+                    }
+                    let keep = overlap.min(line_buf.len());
+                    line_buf.drain(..line_buf.len() - keep);
+                }
+            }
+        }
+        let consumed = avail.len();
+        reader.consume(consumed);
+    }
+}
+
+/// Evaluates one directory entry against `query` / `matcher`, queuing child folders as needed.
+fn match_item(
+    item: &stdfs::DirEntry,
+    query: &Query,
+    matcher: &Matcher,
+    content_mode: bool,
+    cancel: &AtomicBool,
+    folders: &mut Vec<PathBuf>,
+) -> Option<Hit> {
+    let name = item.file_name().to_string_lossy().into_owned();
+    let kind = item.file_type().ok()?;
+    let path = item.path();
+    let is_dir = kind.is_dir();
+    let is_symlink = kind.is_symlink();
+    let named = !content_mode && matcher.name_fits(&name);
+    if !content_mode && !is_dir && !named {
+        return None;
+    }
+    if content_mode && is_symlink {
+        return None;
+    }
+    let meta = item.metadata().ok()?;
+    let entry = fs::entry_from(name, &meta);
+    if entry.hidden && !query.hidden {
+        return None;
+    }
+    // A folder whose content is only in the cloud is listed by its name but not walked into:
+    // listing it makes the sync provider fetch it.
+    if is_dir && !is_symlink && !cleanup::cloud_only_attributes(&meta) {
+        folders.push(path.clone());
+    }
+    if content_mode {
+        if !kind.is_file()
+            || entry.size == 0
+            || entry.size > MAX_CONTENT_FILE_BYTES
+            || cleanup::cloud_only_attributes(&meta)
+            || !matcher.size_fits(&entry)
+            || !matcher.date_fits(&entry)
+        {
+            return None;
+        }
+        let (line_no, snippet) = find_in_file(&path, &matcher.plain, cancel)?;
+        return Some(Hit {
+            path: path.to_string_lossy().into_owned(),
+            name: entry.name,
+            is_dir: false,
+            size: entry.size,
+            modified: entry.modified,
+            hidden: entry.hidden,
+            line: Some(line_no),
+            snippet: Some(snippet),
+        });
+    }
+    if !named || !matcher.size_fits(&entry) || !matcher.date_fits(&entry) {
+        return None;
+    }
+    Some(Hit {
+        path: path.to_string_lossy().into_owned(),
+        name: entry.name,
+        is_dir: entry.is_dir,
+        size: entry.size,
+        modified: entry.modified,
+        hidden: entry.hidden,
+        line: None,
+        snippet: None,
+    })
+}
+
 /// Searches `root` and everything below it, handing matches to `send` in batches. Links are
 /// never followed, so a loop can't trap the walk, and a folder that can't be read is skipped.
 /// `send` returns false when nobody is listening any more, which stops the walk like a cancel.
@@ -150,6 +340,7 @@ pub fn search(
     send: &mut dyn FnMut(Vec<Hit>) -> bool,
 ) -> Outcome {
     let matcher = Matcher::new(query);
+    let content_mode = query.contents && !matcher.plain.is_empty();
     let mut out = Outcome {
         scanned: 0,
         cancelled: false,
@@ -178,7 +369,9 @@ pub fn search(
             let Ok(item) = item else { continue };
             out.scanned += 1;
             // Matches are rare in a big tree: don't hold one back until the next.
-            if out.scanned.is_multiple_of(256) && !batch.is_empty() && last.elapsed() >= FLUSH_EVERY
+            if !batch.is_empty()
+                && (content_mode || out.scanned.is_multiple_of(256))
+                && last.elapsed() >= FLUSH_EVERY
             {
                 if !send(std::mem::take(&mut batch)) {
                     out.cancelled = true;
@@ -186,37 +379,15 @@ pub fn search(
                 }
                 last = Instant::now();
             }
-            let name = item.file_name().to_string_lossy().into_owned();
-            let Ok(kind) = item.file_type() else { continue };
-            let path = item.path();
-            // Whether to descend decides what is needed from the disk: the hidden flag on
-            // Windows and the size both come with the item's metadata.
-            let is_dir = kind.is_dir();
-            let named = matcher.name_fits(&name);
-            if !is_dir && !named {
+            let Some(hit) = match_item(&item, query, &matcher, content_mode, cancel, &mut folders)
+            else {
+                if content_mode && cancel.load(Ordering::Relaxed) {
+                    out.cancelled = true;
+                    break 'walk;
+                }
                 continue;
-            }
-            let Ok(meta) = item.metadata() else { continue };
-            let entry = fs::entry_from(name, &meta);
-            if entry.hidden && !query.hidden {
-                continue;
-            }
-            // A folder whose content is only in the cloud is listed by its name but not
-            // walked into: listing it makes the sync provider fetch it.
-            if is_dir && !cleanup::cloud_only_attributes(&meta) {
-                folders.push(path.clone());
-            }
-            if !named || !matcher.size_fits(&entry) || !matcher.date_fits(&entry) {
-                continue;
-            }
-            batch.push(Hit {
-                path: path.to_string_lossy().into_owned(),
-                name: entry.name,
-                is_dir: entry.is_dir,
-                size: entry.size,
-                modified: entry.modified,
-                hidden: entry.hidden,
-            });
+            };
+            batch.push(hit);
             found += 1;
             if found >= MAX_HITS {
                 out.truncated = true;
@@ -431,5 +602,82 @@ mod tests {
         std::os::unix::fs::symlink(tmp.path(), tmp.path().join("a/loop")).unwrap();
         let (names, _) = run(tmp.path(), &q("notes"));
         assert_eq!(names, ["notes.md"]);
+    }
+
+    #[test]
+    fn content_search_finds_line_snippet_and_skips_binaries() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(
+            tmp.path().join("readme.txt"),
+            "first line\n   Hello Folio World!   \nthird line\n",
+        )
+        .unwrap();
+        write(tmp.path().join("image.bin"), b"\x00\x01\x02hello folio\x00").unwrap();
+        write(tmp.path().join("other.txt"), "nothing relevant here\n").unwrap();
+
+        let query = Query {
+            text: "folio".into(),
+            contents: true,
+            ..Default::default()
+        };
+        let mut hits = Vec::new();
+        let out = search(tmp.path(), &query, &AtomicBool::new(false), &mut |b| {
+            hits.extend(b);
+            true
+        });
+        assert!(!out.cancelled);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "readme.txt");
+        assert_eq!(hits[0].line, Some(2));
+        assert_eq!(hits[0].snippet.as_deref(), Some("Hello Folio World!"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn content_search_skips_cloud_only_files_without_reading() {
+        use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_OFFLINE, SetFileAttributesW};
+        use windows::core::HSTRING;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let cloud = tmp.path().join("cloud.txt");
+        write(&cloud, "secret needle\n").unwrap();
+        // SAFETY: owned HSTRING outlives the call.
+        unsafe { SetFileAttributesW(&HSTRING::from(cloud.as_os_str()), FILE_ATTRIBUTE_OFFLINE) }
+            .unwrap();
+
+        let query = Query {
+            text: "needle".into(),
+            contents: true,
+            ..Default::default()
+        };
+        let mut hits = Vec::new();
+        search(tmp.path(), &query, &AtomicBool::new(false), &mut |b| {
+            hits.extend(b);
+            true
+        });
+        assert_eq!(hits.len(), 0);
+    }
+
+    #[test]
+    fn content_search_handles_long_single_line_across_chunk_boundary() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut data = vec![b'a'; MAX_LINE_BYTES - 3];
+        data.extend_from_slice(b"NEEDLE");
+        data.extend_from_slice(b"zzzz");
+        write(tmp.path().join("minified.js"), data).unwrap();
+
+        let query = Query {
+            text: "needle".into(),
+            contents: true,
+            ..Default::default()
+        };
+        let mut hits = Vec::new();
+        let out = search(tmp.path(), &query, &AtomicBool::new(false), &mut |b| {
+            hits.extend(b);
+            true
+        });
+        assert!(!out.cancelled);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].line, Some(1));
     }
 }

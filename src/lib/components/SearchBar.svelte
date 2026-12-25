@@ -30,6 +30,7 @@
   let min = $state("");
   let max = $state("");
   let unit = $state(1);
+  let contents = $state(false);
   let input: HTMLInputElement;
 
   onMount(() => input.focus());
@@ -55,8 +56,11 @@
       minSize: bytes(min),
       maxSize: bytes(max),
       hidden: false,
+      contents,
     };
-    const empty = query.text.trim() === "" && query.minSize === null && query.maxSize === null;
+    const empty = contents
+      ? query.text.trim() === ""
+      : query.text.trim() === "" && query.minSize === null && query.maxSize === null;
     const timer = setTimeout(() => onquery(empty ? null : query), 250);
     return () => clearTimeout(timer);
   });
@@ -79,10 +83,23 @@
     class="text"
     spellcheck="false"
     autocomplete="off"
-    placeholder="Search in {folder} and its subfolders (use * and ?)"
-    aria-label="Name"
+    placeholder={contents
+      ? `Search inside text files in ${folder}…`
+      : `Search in ${folder} and its subfolders (use * and ?)`}
+    aria-label={contents ? "File contents" : "Name"}
     {onkeydown}
   />
+  <button
+    type="button"
+    class="toggle"
+    class:on={contents}
+    aria-pressed={contents}
+    title="Search inside text files (skips binaries and files over 10 MB)"
+    {onkeydown}
+    onclick={() => (contents = !contents)}
+  >
+    Contents
+  </button>
   <label class="size">
     Larger than
     <input bind:value={min} inputmode="decimal" aria-label="Minimum size" {onkeydown} />
@@ -175,5 +192,25 @@
   .stop:hover,
   .close:hover {
     background: var(--bg-hover);
+  }
+
+  .toggle {
+    height: var(--size-control-sm);
+    padding: 0 var(--space-sm);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--bg-subtle);
+    color: var(--text-secondary);
+  }
+
+  .toggle:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .toggle.on {
+    border-color: var(--accent-default);
+    background: var(--accent-subtle);
+    color: var(--text-primary);
   }
 </style>
