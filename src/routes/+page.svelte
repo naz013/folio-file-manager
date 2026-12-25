@@ -1253,8 +1253,18 @@
     const pair = inBin ? null : folderPair(picked);
     const panes = picked.length ? null : panePair();
     return [
-      ...(pair ? [{ label: "Compare folders", run: () => (comparing = pair) }] : []),
-      ...(panes ? [{ label: "Compare the two panes", run: () => (comparing = panes) }] : []),
+      ...(pair
+        ? [{ label: "Compare folders", icon: "compare" as const, run: () => (comparing = pair) }]
+        : []),
+      ...(panes
+        ? [
+            {
+              label: "Compare the two panes",
+              icon: "compare" as const,
+              run: () => (comparing = panes),
+            },
+          ]
+        : []),
     ];
   }
 
@@ -2063,12 +2073,22 @@
     );
   }
 
-  /** For the tag dialog: how many of the selected items have each tag. */
+  /** For the tag dialog and context menu: how many of the selected items have each tag. */
   let tagState = $derived.by(() => {
-    const picked = selected();
     const out: Record<number, "all" | "some" | "none"> = {};
+    const picked = selected();
+    if (!picked.length || Object.keys(tagMap).length === 0) {
+      for (const t of tagDefs) out[t.id] = "none";
+      return out;
+    }
+    const counts: Record<number, number> = {};
+    for (const e of picked) {
+      const ids = tagMap[e.path];
+      if (!ids) continue;
+      for (const id of ids) counts[id] = (counts[id] ?? 0) + 1;
+    }
     for (const t of tagDefs) {
-      const have = picked.filter((e) => tagMap[e.path]?.includes(t.id)).length;
+      const have = counts[t.id] ?? 0;
       out[t.id] = have === 0 ? "none" : have === picked.length ? "all" : "some";
     }
     return out;
@@ -2784,23 +2804,57 @@
     else menu = { items: backgroundMenu(), x: e.clientX, y: e.clientY };
   }
 
+  function colorTagDots() {
+    return tagDefs
+      .filter((t) => t.id <= 7)
+      .map((t) => ({
+        id: t.id,
+        name: t.name,
+        color: tagColor(t.color),
+        state: tagState[t.id] ?? ("none" as const),
+        run: () => toggleTag(t.id),
+      }));
+  }
+
   function itemMenu(): MenuItem[] {
     const picked = selected();
     const one = picked.length === 1 ? picked[0] : null;
+    const dots = colorTagDots();
     return [
       ...(one
         ? [
-            { label: "Open", hint: hintFor("open"), run: () => open(one) },
+            {
+              label: "Open",
+              icon: "externalLink" as const,
+              hint: hintFor("open"),
+              run: () => open(one),
+            },
             ...(one.isDir
               ? []
-              : [{ label: "Quick Look", hint: "Space", run: () => (look = one.path) }]),
+              : [
+                  {
+                    label: "Quick Look",
+                    icon: "eye" as const,
+                    hint: "Space",
+                    run: () => (look = one.path),
+                  },
+                ]),
             ...(one.isDir
               ? [
-                  { label: "Open in new tab", run: () => openTab(one.path, true) },
-                  { label: "Open in terminal", run: () => terminalIn(one.path) },
+                  {
+                    label: "Open in new tab",
+                    icon: "plus" as const,
+                    run: () => openTab(one.path, true),
+                  },
+                  {
+                    label: "Open in terminal",
+                    icon: "terminal" as const,
+                    run: () => terminalIn(one.path),
+                  },
                   isPinned(settings.pinnedFolders, one.path)
                     ? {
                         label: "Remove from Favorites",
+                        icon: "star" as const,
                         run: () => {
                           unpinFolder(one.path);
                           notify(`Removed ${one.name} from Favorites`);
@@ -2808,6 +2862,7 @@
                       }
                     : {
                         label: "Add to Favorites",
+                        icon: "star" as const,
                         run: () => {
                           pinFolders([one.path]);
                           notify(`Added ${one.name} to Favorites`);
@@ -2818,51 +2873,78 @@
             "separator" as const,
           ]
         : []),
-      { label: "Cut", hint: hintFor("cut"), run: cutSelection },
-      { label: "Copy", hint: hintFor("copy"), run: copySelection },
+      { label: "Cut", icon: "scissors", hint: hintFor("cut"), run: cutSelection },
+      { label: "Copy", icon: "copy", hint: hintFor("copy"), run: copySelection },
       {
         label: "Copy path",
+        icon: "link",
         hint: hintFor("copyPath"),
         run: () => copyAsText(activePaths(), "path"),
       },
-      ...(one && !one.isDir ? [{ label: "Copy SHA-256", run: () => copySha256(one.path) }] : []),
+      ...(one && !one.isDir
+        ? [{ label: "Copy SHA-256", icon: "hash" as const, run: () => copySha256(one.path) }]
+        : []),
       ...compareItems(picked),
-      ...(one ? [{ label: "Rename", hint: "F2", run: () => (renaming = one.path) }] : []),
+      ...(one
+        ? [{ label: "Rename", icon: "edit" as const, hint: "F2", run: () => (renaming = one.path) }]
+        : []),
       ...(picked.length > 1
-        ? [{ label: "Rename…", hint: "F2", run: () => (bulkOpen = true) }]
+        ? [{ label: "Rename…", icon: "edit" as const, hint: "F2", run: () => (bulkOpen = true) }]
         : []),
-      { label: "Tags…", run: () => (tagsOpen = true) },
-      ...(noFolder ? [] : [{ label: "Compress to ZIP", run: compressSelection }]),
-      ...(picked.some(isArchive) ? [{ label: "Extract", run: extractSelection }] : []),
-      ...(one && isTagsFile(one) ? [{ label: "Import tags", run: () => importTags(one) }] : []),
+      ...(dots.length ? ["separator" as const, { tags: dots, label: "Color tags" }] : []),
+      { label: "Tags…", icon: "tag", run: () => (tagsOpen = true) },
+      ...(noFolder
+        ? []
+        : [{ label: "Compress to ZIP", icon: "archive" as const, run: compressSelection }]),
+      ...(picked.some(isArchive)
+        ? [{ label: "Extract", icon: "archive" as const, run: extractSelection }]
+        : []),
+      ...(one && isTagsFile(one)
+        ? [{ label: "Import tags", icon: "tag" as const, run: () => importTags(one) }]
+        : []),
       ...(picked.some(isPdf)
-        ? [{ label: "PDF tools…", run: () => openPdfTools(one ?? undefined) }]
+        ? [
+            {
+              label: "PDF tools…",
+              icon: "fileText" as const,
+              run: () => openPdfTools(one ?? undefined),
+            },
+          ]
         : []),
-      ...(one && isEditable(one) ? [{ label: "Image tools…", run: () => (imageTools = one) }] : []),
-      { label: `Move to ${bin}`, hint: hintFor("trash"), danger: true, run: trashSelected },
+      ...(one && isEditable(one)
+        ? [{ label: "Image tools…", icon: "image" as const, run: () => (imageTools = one) }]
+        : []),
+      {
+        label: `Move to ${bin}`,
+        icon: "trash",
+        hint: hintFor("trash"),
+        danger: true,
+        run: trashSelected,
+      },
       "separator",
-      { label: "More options", run: () => nativeMenu([...selection]) },
+      { label: "More options", icon: "moreHorizontal", run: () => nativeMenu([...selection]) },
       ...pluginItems(),
     ];
   }
 
   function backgroundMenu(): MenuItem[] {
     return [
-      { label: "New folder", hint: hintFor("newFolder"), run: newFolder },
-      { label: "New text file", run: () => newFile() },
-      { label: "New Markdown file", run: () => newFile("New file.md") },
-      { label: "Paste", hint: hintFor("paste"), run: paste },
+      { label: "New folder", icon: "folderPlus", hint: hintFor("newFolder"), run: newFolder },
+      { label: "New text file", icon: "filePlus", run: () => newFile() },
+      { label: "New Markdown file", icon: "fileText", run: () => newFile("New file.md") },
+      { label: "Paste", icon: "clipboard", hint: hintFor("paste"), run: paste },
       "separator",
-      { label: "Refresh", run: () => refresh() },
+      { label: "Refresh", icon: "refresh", run: () => refresh() },
       {
         label: "Select all",
+        icon: "checkSquare",
         hint: hintFor("selectAll"),
         run: () => selectRange(0, visible.length - 1),
       },
       "separator",
       ...compareItems([]),
-      { label: "Open in terminal", run: () => terminalIn(path) },
-      { label: "More options", run: () => nativeMenu([path]) },
+      { label: "Open in terminal", icon: "terminal", run: () => terminalIn(path) },
+      { label: "More options", icon: "moreHorizontal", run: () => nativeMenu([path]) },
     ];
   }
 
