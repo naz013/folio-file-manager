@@ -1309,6 +1309,27 @@ pub fn clipboard_take() -> Option<(Vec<String>, bool)> {
     crate::platform::clipboard_take_files().map(|(paths, cut)| (strings(paths), cut))
 }
 
+// ---- Navigation history (frecency) ----
+
+#[tauri::command]
+pub async fn history_record(app: tauri::AppHandle, path: String) -> CmdResult<()> {
+    blocking(move || app.state::<crate::history::History>().record(&path)).await
+}
+
+#[tauri::command]
+pub async fn history_top(
+    app: tauri::AppHandle,
+    limit: Option<usize>,
+) -> CmdResult<Vec<crate::history::VisitEntry>> {
+    let limit = limit.unwrap_or(200).min(crate::history::MAX_ENTRIES);
+    blocking(move || app.state::<crate::history::History>().top(limit)).await
+}
+
+#[tauri::command]
+pub async fn history_clear(app: tauri::AppHandle) -> CmdResult<()> {
+    blocking(move || app.state::<crate::history::History>().clear()).await
+}
+
 // ---- Recycle Bin ----
 
 #[tauri::command]

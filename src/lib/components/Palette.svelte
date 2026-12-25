@@ -7,13 +7,15 @@
     kind: "folder" | "action";
     /** Position among recent folders (0 = latest), for ranking; absent for the rest. */
     recent?: number;
+    /** SQLite frecency score (visit count + recency) for smart folder ranking. */
+    frecency?: number;
     run: () => void;
   }
 </script>
 
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { fuzzyScore } from "$lib/palette";
+  import { frecencyBoost, scorePaletteMatch } from "$lib/palette";
 
   let {
     items,
@@ -41,21 +43,35 @@
 
   const MAX = 40;
 
-  /** Recent folders first when nothing is typed; otherwise the best matches. */
+  /** Most frecent / recent folders first when nothing is typed; otherwise the best matches. */
   let results = $derived.by(() => {
     if (!query.trim()) {
-      const recent = items
-        .filter((i) => i.kind === "folder" && i.recent !== undefined)
-        .sort((a, b) => (a.recent ?? 0) - (b.recent ?? 0))
+      const topFolders = items
+        .filter((i) => i.kind === "folder" && (i.frecency !== undefined || i.recent !== undefined))
+        .sort((a, b) => {
+          const fa = a.frecency ?? 0;
+          const fb = b.frecency ?? 0;
+          if (fa !== fb) return fb - fa;
+          return (a.recent ?? Number.MAX_SAFE_INTEGER) - (b.recent ?? Number.MAX_SAFE_INTEGER);
+        })
         .slice(0, 8);
-      return [...recent, ...items.filter((i) => i.kind === "action")].slice(0, MAX);
+      return [...topFolders, ...items.filter((i) => i.kind === "action")].slice(0, MAX);
     }
     return items
       .map((item) => {
-        const score = fuzzyScore(query, item.label);
-        // Where you were lately ranks above the same match elsewhere.
-        const boost = item.recent === undefined ? 0 : Math.max(0, 1.5 - item.recent * 0.15);
-        return { item, score: score === null ? null : score + boost };
+        const score = scorePaletteMatch(
+          query,
+          item.label,
+          item.kind === "folder" ? item.detail : undefined,
+        );
+        if (score === null) return { item, score: null };
+        const boost =
+          item.frecency !== undefined
+            ? frecencyBoost(item.frecency)
+            : item.recent === undefined
+              ? 0
+              : Math.max(0, 1.5 - item.recent * 0.15);
+        return { item, score: score + boost };
       })
       .filter((m): m is { item: PaletteItem; score: number } => m.score !== null)
       .sort((a, b) => b.score - a.score)

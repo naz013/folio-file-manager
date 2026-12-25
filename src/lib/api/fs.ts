@@ -436,6 +436,18 @@ export const clipboardMirror = (paths: string[], cut: boolean) =>
   invoke<void>("clipboard_mirror", { paths, cut });
 /** Whether another program has unconsumed files on the system clipboard. */
 export const clipboardHasFiles = () => invoke<boolean>("clipboard_has_files");
+/** A folder visit entry ranked by frecency (visit count + recency). */
+export interface VisitEntry {
+  path: string;
+  visits: number;
+  lastVisit: number;
+  score: number;
+}
+
+export const historyRecord = (path: string) => invoke<void>("history_record", { path });
+export const historyTop = (limit = 200) => invoke<VisitEntry[]>("history_top", { limit });
+export const historyClear = () => invoke<void>("history_clear");
+
 /** Files cut or copied in another program since the last look, if any. */
 export const clipboardTake = () => invoke<[string[], boolean] | null>("clipboard_take");
 

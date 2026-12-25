@@ -27,6 +27,24 @@ export function fuzzyScore(query: string, text: string): number | null {
   return score - t.length * 0.01;
 }
 
+/** Converts a SQLite frecency score into a bounded ranking boost for `Ctrl+K`. */
+export function frecencyBoost(score: number): number {
+  if (!Number.isFinite(score) || score <= 0) return 0;
+  return Math.min(4.0, Math.log1p(score) * 0.9);
+}
+
+/**
+ * Matches `query` against an item's `label`, and optionally its full path `detail`
+ * (with a slight preference for label matches so folder basenames win ties).
+ */
+export function scorePaletteMatch(query: string, label: string, detail?: string): number | null {
+  const onLabel = fuzzyScore(query, label);
+  const onDetail = detail ? fuzzyScore(query, detail) : null;
+  if (onLabel === null && onDetail === null) return null;
+  if (onLabel !== null && onDetail !== null) return Math.max(onLabel + 0.5, onDetail);
+  return onLabel !== null ? onLabel + 0.5 : onDetail;
+}
+
 export function loadRecent(): string[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
@@ -37,9 +55,21 @@ export function loadRecent(): string[] {
   return [];
 }
 
+/** Canonical key for deduplicating folder paths in the command palette. */
+export function normPathKey(path: string): string {
+  const trimmed = path.trim();
+  if (trimmed.includes("\\") || /^[a-z]:/i.test(trimmed)) {
+    let s = trimmed.replaceAll("/", "\\").toLowerCase();
+    while (s.length > 3 && s.endsWith("\\")) s = s.slice(0, -1);
+    return s;
+  }
+  let s = trimmed;
+  while (s.length > 1 && s.endsWith("/")) s = s.slice(0, -1);
+  return s;
+}
+
 /** Two spellings of one Windows path differ only in case. */
-const same = (a: string, b: string) =>
-  a === b || (a.includes("\\") && a.toLowerCase() === b.toLowerCase());
+const same = (a: string, b: string) => normPathKey(a) === normPathKey(b);
 
 export function clearRecent() {
   try {

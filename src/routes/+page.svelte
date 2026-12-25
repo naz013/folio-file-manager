@@ -19,6 +19,10 @@
     tagList,
     clipboardMirror,
     clipboardHasFiles,
+    historyClear,
+    historyRecord,
+    historyTop,
+    type VisitEntry,
     onScanDone,
     scanChildren,
     scanRunning,
@@ -165,7 +169,7 @@
   import Inspector from "$lib/components/Inspector.svelte";
   import Palette, { type PaletteItem } from "$lib/components/Palette.svelte";
   import ShelfPanel from "$lib/components/ShelfPanel.svelte";
-  import { clearRecent, loadRecent, recordRecent } from "$lib/palette";
+  import { clearRecent, loadRecent, normPathKey, recordRecent } from "$lib/palette";
   import { TAG_COLORS, tagColor } from "$lib/tags";
   import OpsPill from "$lib/components/OpsPill.svelte";
   import Sidebar from "$lib/components/Sidebar.svelte";
@@ -812,6 +816,8 @@
     resetQuick();
     tagMap = tags;
     recordRecent(target);
+    bumpVisitHistory(target);
+    historyRecord(target).catch(() => {});
     lastFolder = target;
     if (tabs[active]) {
       tabs[active].path = target;
@@ -2628,20 +2634,68 @@
 
   let paletteOpen = $state(false);
   let paletteItems = $state<PaletteItem[]>([]);
+  /** Cached SQLite frecency history, kept warm in the background for instant Ctrl+K open. */
+  let visitHistory = $state<VisitEntry[]>([]);
+
+  function refreshHistory() {
+    historyTop(200)
+      .then((rows) => {
+        visitHistory = rows;
+      })
+      .catch(() => {});
+  }
+
+  function bumpVisitHistory(visitedPath: string) {
+    const key = normPathKey(visitedPath);
+    const now = Math.floor(Date.now() / 1000);
+    const idx = visitHistory.findIndex((v) => normPathKey(v.path) === key);
+    if (idx >= 0) {
+      const cur = visitHistory[idx];
+      const visits = cur.visits + 1;
+      visitHistory[idx] = { path: visitedPath, visits, lastVisit: now, score: visits * 4 };
+    } else {
+      visitHistory = [
+        { path: visitedPath, visits: 1, lastVisit: now, score: 4 },
+        ...visitHistory.slice(0, 199),
+      ];
+    }
+  }
+
+  async function clearNavigationHistory() {
+    try {
+      await historyClear();
+      clearRecent();
+      visitHistory = [];
+      notify("Navigation history cleared");
+    } catch (e) {
+      notify(String(e), true);
+    }
+  }
 
   /** Everything the palette can do right now: folders to go to, and actions. */
   function buildPalette(): PaletteItem[] {
     const places: Record<string, PaletteItem> = Object.create(null);
-    const add = (p: string, recent?: number) => {
-      if (!p || p === path || p in places) return;
-      places[p] = {
+    const currentKey = normPathKey(path);
+    const add = (p: string, recent?: number, frecency?: number) => {
+      if (!p) return;
+      const key = normPathKey(p);
+      if (key === currentKey) return;
+      if (key in places) {
+        if (frecency !== undefined && (places[key].frecency ?? 0) < frecency) {
+          places[key].frecency = frecency;
+        }
+        return;
+      }
+      places[key] = {
         kind: "folder",
         label: folderName(p),
         detail: p,
         recent,
+        frecency,
         run: () => navigate(p),
       };
     };
+    visitHistory.forEach((v, i) => add(v.path, i, v.score));
     loadRecent().forEach((p, i) => add(p, i));
     for (const sub of ["", "Desktop", "Documents", "Downloads", "Pictures"]) {
       add(sub ? joinPath(home, sub) : home);
@@ -2797,7 +2851,7 @@
         () => importTags(selected()[0]),
         selected().length === 1 && isTagsFile(selected()[0]),
       ),
-      ...action("Clear recent folders", undefined, clearRecent),
+      ...action("Clear navigation history", undefined, clearNavigationHistory),
       ...action("Grid view", undefined, () => setView("grid"), !place && view !== "grid"),
       ...action("List view", undefined, () => setView("list"), !place && view !== "list"),
       ...action("Column view", undefined, () => setView("columns"), !place && view !== "columns"),
@@ -2865,6 +2919,7 @@
   function openPalette() {
     paletteItems = buildPalette();
     paletteOpen = true;
+    refreshHistory();
   }
 
   function chooseTheme(t: Theme) {
@@ -3943,6 +3998,7 @@
     reloadPlugins();
     loadTagDefs();
     loadSmart();
+    refreshHistory();
     loadWorkspaces();
     loadShelf();
     scanRunning().then(
@@ -4285,6 +4341,7 @@
             onshortcuts={() => (shortcutsOpen = true)}
             onhelp={() => (helpOpen = true)}
             onplugins={() => showScreen(PLUGINS_PATH)}
+            onclearhistory={() => (visitHistory = [])}
           />
         {:else if place === "tags"}
           <TagsView

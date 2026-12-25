@@ -14,6 +14,7 @@ mod compare;
 mod crash;
 mod default_manager;
 mod fs;
+mod history;
 mod imageinfo;
 mod journal;
 mod launch;
@@ -93,6 +94,21 @@ fn manage_stores(app: &tauri::App) {
     manage_shelf(app);
     manage_scanner(app);
     manage_workspaces(app);
+    manage_history(app);
+}
+
+/// Opens the navigation history database in the app data directory.
+fn manage_history(app: &tauri::App) {
+    let file = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .map(|d| d.join("history.sqlite"));
+    let history = history::History::open(file.as_deref()).unwrap_or_else(|e| {
+        eprintln!("the navigation history can't be opened ({e}); it won't be kept");
+        history::History::open(None).expect("an in-memory history opens")
+    });
+    app.manage(history);
 }
 
 /// Opens the size cache in the app data directory. Without it sizes are just not kept
@@ -364,6 +380,9 @@ pub fn run() {
             commands::workspace_rename,
             commands::workspace_delete,
             commands::workspace_resolve,
+            commands::history_record,
+            commands::history_top,
+            commands::history_clear,
             commands::tags_in_dir,
             commands::read_text_preview,
             commands::read_text_range,

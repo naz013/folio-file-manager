@@ -7,6 +7,7 @@
     crashState,
     defaultManagerSet,
     defaultManagerState,
+    historyClear,
     listDir,
     openPath,
     tagsExport,
@@ -14,6 +15,7 @@
   } from "$lib/api/fs";
   import { SCALE_STOPS, nearestStop } from "$lib/gridScale";
   import type { Motion } from "$lib/motion";
+  import { clearRecent } from "$lib/palette";
   import { plugins } from "$lib/plugins.svelte";
   import { SPRING_DELAYS_MS, settings, updateSettings } from "$lib/settings.svelte";
   import { ACCENTS, PALETTES, themes, type Accent, type Palette, type Theme } from "$lib/theme";
@@ -35,6 +37,7 @@
     onshortcuts,
     onhelp,
     onplugins,
+    onclearhistory,
   }: {
     theme: Theme;
     ontheme: (theme: Theme) => void;
@@ -50,6 +53,8 @@
     onhelp: () => void;
     /** Open the Plugins screen. */
     onplugins: () => void;
+    /** Called after navigation history is cleared so open palettes refresh. */
+    onclearhistory?: () => void;
   } = $props();
 
   const onMac = navigator.userAgent.includes("Mac");
@@ -114,6 +119,24 @@
       tagsNote = String(e);
     } finally {
       exporting = false;
+    }
+  }
+
+  let historyNote = $state("");
+  let clearingHistory = $state(false);
+
+  async function clearNavHistory() {
+    if (clearingHistory) return;
+    clearingHistory = true;
+    try {
+      await historyClear();
+      clearRecent();
+      historyNote = "Navigation history cleared.";
+      onclearhistory?.();
+    } catch (e) {
+      historyNote = String(e);
+    } finally {
+      clearingHistory = false;
     }
   }
 
@@ -348,6 +371,18 @@
           {/each}
         </div>
       </div>
+
+      <div class="row">
+        <span>Navigation history</span>
+        <div class="buttons">
+          <button type="button" disabled={clearingHistory} onclick={clearNavHistory}>
+            Clear navigation history
+          </button>
+        </div>
+      </div>
+      {#if historyNote}
+        <p class="note" role="status">{historyNote}</p>
+      {/if}
     </section>
 
     <section>
