@@ -13,10 +13,32 @@
     <meta http-equiv="Content-Security-Policy" content="frame-src about:" />
     <title>Folio</title>
     <script>
-      // Set a forced theme before the first paint, so there is no flash of the other one.
+      // Set forced theme, palette, and accent before first paint so there is no flash.
       try {
+        var root = document.documentElement.dataset;
         var theme = localStorage.getItem("folio.theme");
-        if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+        if (theme === "light" || theme === "dark") root.theme = theme;
+        var palette = localStorage.getItem("folio.palette");
+        if (
+          palette === "sand" ||
+          palette === "nord" ||
+          palette === "catppuccin" ||
+          palette === "sage" ||
+          palette === "rose"
+        ) {
+          root.palette = palette;
+        }
+        var accent = localStorage.getItem("folio.accent");
+        if (
+          accent === "blue" ||
+          accent === "indigo" ||
+          accent === "teal" ||
+          accent === "green" ||
+          accent === "amber" ||
+          accent === "rose"
+        ) {
+          root.accent = accent;
+        }
       } catch (e) {}
     </script>
     %sveltekit.head%

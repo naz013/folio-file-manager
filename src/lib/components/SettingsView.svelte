@@ -16,7 +16,7 @@
   import type { Motion } from "$lib/motion";
   import { plugins } from "$lib/plugins.svelte";
   import { SPRING_DELAYS_MS, settings, updateSettings } from "$lib/settings.svelte";
-  import { themes, type Theme } from "$lib/theme";
+  import { ACCENTS, PALETTES, themes, type Accent, type Palette, type Theme } from "$lib/theme";
   import { checkForUpdate, updateStatusText, updates } from "$lib/updates.svelte";
 
   /** Fast scan reads the NTFS file table, so only Windows offers it. */
@@ -27,6 +27,10 @@
   let {
     theme,
     ontheme,
+    palette,
+    onpalette,
+    accent,
+    onaccent,
     onabout,
     onshortcuts,
     onhelp,
@@ -34,6 +38,10 @@
   }: {
     theme: Theme;
     ontheme: (theme: Theme) => void;
+    palette: Palette;
+    onpalette: (palette: Palette) => void;
+    accent: Accent;
+    onaccent: (accent: Accent) => void;
     /** Open the About dialog. */
     onabout: () => void;
     /** Open the list of keyboard shortcuts. */
@@ -45,6 +53,17 @@
   } = $props();
 
   const onMac = navigator.userAgent.includes("Mac");
+  let systemDark = $state(
+    typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches,
+  );
+  const isDark = $derived(theme === "dark" || (theme === "system" && systemDark));
+
+  onMount(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (e: MediaQueryListEvent) => (systemDark = e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  });
 
   /** Whether folders open with Folio; null until the system has been asked. */
   let opensFolders = $state<boolean | null>(null);
@@ -279,6 +298,52 @@
               onclick={() => ontheme(t)}
             >
               {label[t]}
+            </button>
+          {/each}
+        </div>
+      </div>
+
+      <div class="row stack">
+        <span id="palette-label">Color palette</span>
+        <div class="palettes" role="group" aria-labelledby="palette-label">
+          {#each PALETTES as p (p.id)}
+            {@const preview = isDark ? p.swatches.dark : p.swatches.light}
+            <button
+              class="palette-card"
+              class:active={palette === p.id}
+              aria-pressed={palette === p.id}
+              onclick={() => onpalette(p.id)}
+            >
+              <span class="swatch-pair" aria-hidden="true">
+                <span class="swatch-win" style:background={preview[0]}>
+                  <span class="swatch-side" style:background={preview[1]}></span>
+                  <span class="swatch-accent" style:background={preview[2]}></span>
+                </span>
+              </span>
+              <span class="palette-name">{p.name}</span>
+            </button>
+          {/each}
+        </div>
+      </div>
+
+      <div class="row">
+        <span id="accent-label">Accent color</span>
+        <div class="accents" role="group" aria-labelledby="accent-label">
+          {#each ACCENTS as a (a.id)}
+            <button
+              class="accent-dot"
+              class:active={accent === a.id}
+              class:auto={a.swatch === null}
+              aria-pressed={accent === a.id}
+              aria-label={a.name}
+              title={a.name}
+              onclick={() => onaccent(a.id)}
+            >
+              {#if a.swatch}
+                <span class="dot-fill" style:background={a.swatch}></span>
+              {:else}
+                <span class="dot-auto">Auto</span>
+              {/if}
             </button>
           {/each}
         </div>
@@ -635,6 +700,113 @@
     background: var(--bg-window);
     color: var(--text-primary);
     box-shadow: var(--shadow-raised);
+  }
+
+  .row.stack {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-sm);
+  }
+
+  .palettes {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+    gap: var(--space-sm);
+  }
+
+  .palette-card {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-xs);
+    padding: var(--space-xs);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--bg-subtle);
+    text-align: left;
+  }
+
+  .palette-card.active {
+    border-color: var(--accent-default);
+    background: var(--accent-subtle);
+  }
+
+  .swatch-pair {
+    display: block;
+    width: 100%;
+    height: 36px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+  }
+
+  .swatch-win {
+    position: relative;
+    display: flex;
+    width: 100%;
+    height: 100%;
+  }
+
+  .swatch-side {
+    width: 32%;
+    height: 100%;
+    border-right: 1px solid var(--border-default);
+  }
+
+  .swatch-accent {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    width: 14px;
+    height: 14px;
+    border-radius: var(--radius-full);
+  }
+
+  .palette-name {
+    font-size: var(--font-size-caption);
+    font-weight: var(--font-weight-medium);
+    color: var(--text-primary);
+    padding: 0 var(--space-2xs);
+  }
+
+  .accents {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+  }
+
+  .accent-dot {
+    display: grid;
+    place-items: center;
+    min-width: 24px;
+    height: 24px;
+    padding: 0;
+    border-radius: var(--radius-full);
+  }
+
+  .accent-dot.auto {
+    padding: 0 var(--space-sm);
+    border: 1px solid var(--border-default);
+    background: var(--bg-control);
+    font-size: var(--font-size-caption);
+    color: var(--text-secondary);
+  }
+
+  .accent-dot.auto.active {
+    border-color: var(--accent-default);
+    background: var(--accent-subtle);
+    color: var(--text-primary);
+  }
+
+  .dot-fill {
+    width: 16px;
+    height: 16px;
+    border-radius: var(--radius-full);
+  }
+
+  .accent-dot:not(.auto).active .dot-fill {
+    outline: 2px solid var(--bg-window);
+    box-shadow: 0 0 0 4px var(--accent-default);
   }
 
   .note {

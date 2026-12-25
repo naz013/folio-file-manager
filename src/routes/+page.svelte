@@ -203,7 +203,24 @@
   import StorageView from "$lib/components/StorageView.svelte";
   import CleanupView from "$lib/components/CleanupView.svelte";
   import BinView from "$lib/components/BinView.svelte";
-  import { applyTheme, loadTheme, onThemeChange, setTheme, type Theme } from "$lib/theme";
+  import {
+    PALETTES,
+    applyAccent,
+    applyPalette,
+    applyTheme,
+    loadAccent,
+    loadPalette,
+    loadTheme,
+    onAccentChange,
+    onPaletteChange,
+    onThemeChange,
+    setAccent,
+    setPalette,
+    setTheme,
+    type Accent,
+    type Palette as ColorPalette,
+    type Theme,
+  } from "$lib/theme";
   import ColumnView from "$lib/components/ColumnView.svelte";
   import FileView from "$lib/components/FileView.svelte";
   import GalleryView from "$lib/components/GalleryView.svelte";
@@ -259,6 +276,8 @@
   /** The crash-report question has been looked up, so the tour knows whether to wait for it. */
   let crashKnown = $state(false);
   let theme = $state<Theme>(loadTheme());
+  let palette = $state<ColorPalette>(loadPalette());
+  let accent = $state<Accent>(loadAccent());
 
   let back = $state<string[]>([]);
   let forward = $state<string[]>([]);
@@ -2776,6 +2795,9 @@
         () => chooseTheme("system"),
         theme !== "system",
       ),
+      ...PALETTES.flatMap((p) =>
+        action(`Palette: ${p.name}`, undefined, () => choosePalette(p.id), palette !== p.id),
+      ),
       ...action("Settings", hintFor("settings"), () => showScreen(SETTINGS_PATH)),
       ...action("Keyboard shortcuts", hintFor("shortcuts"), () => (shortcutsOpen = true)),
       ...action("Help", hintFor("help"), () => (helpOpen = true)),
@@ -2813,6 +2835,16 @@
   function chooseTheme(t: Theme) {
     theme = t;
     setTheme(t);
+  }
+
+  function choosePalette(p: ColorPalette) {
+    palette = p;
+    setPalette(p);
+  }
+
+  function chooseAccent(a: Accent) {
+    accent = a;
+    setAccent(a);
   }
 
   // ---- Quick Look ----
@@ -3754,10 +3786,18 @@
   }
 
   onMount(() => {
-    // Another window changed the theme: follow it.
+    // Another window changed the theme, palette, or accent: follow it.
     const stopTheme = onThemeChange((t) => {
       theme = t;
       applyTheme(t);
+    });
+    const stopPalette = onPaletteChange((p) => {
+      palette = p;
+      applyPalette(p);
+    });
+    const stopAccent = onAccentChange((a) => {
+      accent = a;
+      applyAccent(a);
     });
     const unlistenQueue = onQueueUpdate(onJobUpdate);
     const unlistenScan = onScanDone((d) => {
@@ -3869,6 +3909,8 @@
     });
     return () => {
       stopTheme();
+      stopPalette();
+      stopAccent();
       stopWindowFront();
       window.removeEventListener("focus", onFocus);
       unlisten.then((u) => u());
@@ -4145,10 +4187,11 @@
         {:else if place === "settings"}
           <SettingsView
             {theme}
-            ontheme={(t) => {
-              theme = t;
-              setTheme(t);
-            }}
+            ontheme={chooseTheme}
+            {palette}
+            onpalette={choosePalette}
+            {accent}
+            onaccent={chooseAccent}
             onabout={() => (aboutOpen = true)}
             onshortcuts={() => (shortcutsOpen = true)}
             onhelp={() => (helpOpen = true)}
