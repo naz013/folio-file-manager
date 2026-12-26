@@ -300,7 +300,7 @@
   }
 </script>
 
-<aside class="inspector" class:clear={clearControls} aria-label="Inspector">
+<aside class="inspector motion-slide-right" class:clear={clearControls} aria-label="Inspector">
   {#if clearControls}<div class="grab" data-tauri-drag-region></div>{/if}
   {#if picked.length === 1}
     {@const item = picked[0]}

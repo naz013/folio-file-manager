@@ -62,6 +62,8 @@
   } = $props();
 
   let segments = $derived(pathSegments(path));
+  const VIEWS: readonly View[] = ["grid", "list", "columns", "gallery"];
+  let viewIndex = $derived(Math.max(0, VIEWS.indexOf(view)));
 
   // A screen has no folder to view, search or inspect, so those controls are not drawn there:
   // a disabled button looks broken. The Recycle Bin has an inspector for the item picked in it.
@@ -350,6 +352,7 @@
 
   {#if folderControls}
     <div class="switcher" role="group" aria-label="View">
+      <span class="switcher-thumb" aria-hidden="true" style:--idx={viewIndex}></span>
       <button
         class:active={view === "grid"}
         aria-pressed={view === "grid"}
@@ -628,6 +631,9 @@
     border-radius: var(--radius-sm);
     color: var(--text-secondary);
     white-space: nowrap;
+    transition:
+      background-color var(--duration-fast) var(--ease-standard),
+      box-shadow var(--duration-fast) var(--ease-standard);
   }
 
   .crumb:hover {
@@ -640,6 +646,9 @@
 
   .crumb.drop {
     background: var(--accent-subtle);
+    outline: 2px solid var(--accent-default);
+    outline-offset: -2px;
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent-default) 18%, transparent);
   }
 
   .crumb.last {
@@ -648,6 +657,7 @@
   }
 
   .switcher {
+    position: relative;
     display: flex;
     gap: 2px;
     padding: 2px;
@@ -655,13 +665,30 @@
     background: var(--bg-control);
   }
 
+  .switcher-thumb {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 32px;
+    height: 26px;
+    border-radius: 7px;
+    background: var(--bg-window);
+    box-shadow: var(--shadow-raised);
+    transform: translateX(calc(var(--idx, 0) * 34px));
+    transition: transform var(--duration-base) var(--ease-emphasized);
+    pointer-events: none;
+  }
+
   .switcher button {
+    position: relative;
+    z-index: 1;
     display: grid;
     place-items: center;
     width: 32px;
     height: 26px;
     border-radius: 7px;
     color: var(--text-secondary);
+    transition: color var(--duration-fast) var(--ease-standard);
   }
 
   .switcher button:active:not(.active) {
@@ -669,8 +696,6 @@
   }
 
   .switcher button.active {
-    background: var(--bg-window);
     color: var(--text-primary);
-    box-shadow: var(--shadow-raised);
   }
 </style>

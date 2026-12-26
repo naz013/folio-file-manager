@@ -133,6 +133,82 @@ button[aria-disabled="true"] {
   }
 }
 
+@keyframes motion-slide-right {
+  from {
+    opacity: 0;
+    translate: var(--motion-slide) 0;
+  }
+}
+
+@keyframes motion-pop-spring {
+  from {
+    opacity: 0;
+    scale: 0.5;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+@keyframes motion-bump {
+  0% {
+    scale: 1;
+  }
+  45% {
+    scale: 1.18;
+  }
+  100% {
+    scale: 1;
+  }
+}
+
+@keyframes motion-flash {
+  0% {
+    box-shadow:
+      0 0 0 2px var(--accent-default),
+      inset 0 0 0 999px color-mix(in srgb, var(--accent-default) 24%, transparent);
+  }
+  100% {
+    box-shadow:
+      0 0 0 2px transparent,
+      inset 0 0 0 999px transparent;
+  }
+}
+
+@keyframes motion-flash-copy {
+  0% {
+    scale: 1;
+    box-shadow: 0 0 0 2px var(--accent-default);
+  }
+  35% {
+    scale: 0.96;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-default) 70%, transparent);
+  }
+  100% {
+    scale: 1;
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+
+@keyframes motion-shimmer {
+  from {
+    translate: -100% 0;
+  }
+  to {
+    translate: 200% 0;
+  }
+}
+
+@keyframes motion-toast-bar {
+  from {
+    scale: 1 1;
+  }
+  to {
+    scale: 0 1;
+  }
+}
+
 .backdrop {
   animation: motion-fade var(--duration-base) var(--ease-standard);
 }
@@ -151,6 +227,10 @@ button[aria-disabled="true"] {
 
 .motion-fade {
   animation: motion-fade var(--duration-base) var(--ease-standard);
+}
+
+.motion-slide-right {
+  animation: motion-slide-right var(--duration-base) var(--ease-emphasized);
 }
 
 /* No motion for people who turned it off, in the OS or in Settings ("full" overrides the OS).

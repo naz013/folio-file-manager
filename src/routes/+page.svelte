@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { SvelteSet } from "svelte/reactivity";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { getVersion } from "@tauri-apps/api/app";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -115,6 +115,7 @@
     placeOf,
     placeTitle,
   } from "$lib/api/fs";
+  import { motionMs, type FlashKind, type NavDirection } from "$lib/animate";
   import { dragScroll, scrollableAxes } from "$lib/autoscroll";
   import { driveSpace, driveSpaceChanged } from "$lib/driveSpace.svelte";
   import { watchWindowFront } from "$lib/windowFront";
@@ -392,7 +393,8 @@
   /** A pinned folder is being dragged to a new place; it must never be moved or copied. */
   let favDrag: string | null = null;
 
-  let toast = $state<{ text: string; error: boolean } | null>(null);
+  let toast = $state<{ id: number; text: string; error: boolean; ms: number } | null>(null);
+  let toastSeq = 0;
   let toastTimer: ReturnType<typeof setTimeout>;
 
   /** What the page asks of the list showing the folder, whichever view that is. */
@@ -404,6 +406,8 @@
     columns(): number;
     /** Only the grid has tiles to size: bigger (1), smaller (-1), usual (0); false if not a grid. */
     zoomGrid?(dir: number): boolean;
+    /** Plays a directional slide-fade on folder navigation when supported by the view. */
+    animateNav?(direction: NavDirection): void;
   }
   let fileView = $state<ListApi>();
 
@@ -767,11 +771,31 @@
     });
   }
 
+  const flashed = new SvelteMap<string, FlashKind>();
+  const flashTimers: Record<string, ReturnType<typeof setTimeout>> = {};
+
+  /** Briefly highlights `paths` in the file view to confirm a user action. */
+  function flashPaths(paths: string[], kind: FlashKind = "accent") {
+    if (!paths.length) return;
+    const ms = motionMs(kind === "accent" ? "--duration-flash" : "--duration-base");
+    if (!ms) return;
+    for (const p of paths) {
+      flashed.set(p, kind);
+      const prev = flashTimers[p];
+      if (prev) clearTimeout(prev);
+      flashTimers[p] = setTimeout(() => {
+        delete flashTimers[p];
+        flashed.delete(p);
+      }, ms + 40);
+    }
+  }
+
   function notify(text: string, error = false) {
-    toast = { text, error };
-    clearTimeout(toastTimer);
     // A long error stays long enough to be read.
-    toastTimer = setTimeout(() => (toast = null), error ? Math.max(5000, text.length * 60) : 2500);
+    const ms = error ? Math.max(5000, text.length * 60) : 2500;
+    toast = { id: ++toastSeq, text, error, ms };
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (toast = null), ms);
   }
 
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -928,6 +952,14 @@
     if (ok) {
       if (from) back.push(from);
       forward = [];
+      if (from && !placeOf(target)) {
+        const dir: NavDirection = isInside(target, from)
+          ? "forward"
+          : isInside(from, target)
+            ? "back"
+            : "none";
+        fileView?.animateNav?.(dir);
+      }
     }
     return ok;
   }
@@ -937,14 +969,17 @@
     if (resultView || search) {
       searchOpen = false;
       await load(path);
+      fileView?.animateNav?.("back");
       return;
     }
     const prev = back.pop();
     if (!prev) return;
     const from = path;
     const ok = await load(prev);
-    if (ok) forward.push(from);
-    else if (ok === false) back.push(prev);
+    if (ok) {
+      forward.push(from);
+      if (!placeOf(prev)) fileView?.animateNav?.("back");
+    } else if (ok === false) back.push(prev);
   }
 
   async function goForward() {
@@ -952,8 +987,10 @@
     if (!next) return;
     const from = path;
     const ok = await load(next);
-    if (ok) back.push(from);
-    else if (ok === false) forward.push(next);
+    if (ok) {
+      back.push(from);
+      if (!placeOf(next)) fileView?.animateNav?.("forward");
+    } else if (ok === false) forward.push(next);
   }
 
   // ---- Tabs ----
@@ -1336,10 +1373,13 @@
 
   /** Ctrl+Z / Ctrl+Y: reverse or repeat the latest file operation. */
   async function stepHistory(redo: boolean) {
+    const before = new Set(entries.map((e) => e.path));
     const name = await run(redo ? redoOperation : undoOperation);
     if (name !== undefined) notify(`${redo ? "Redid" : "Undid"}: ${name}`);
     // Partly done, too: what was reversed shows even when something couldn't be.
     await refresh([]);
+    const appeared = entries.filter((e) => !before.has(e.path)).map((e) => e.path);
+    if (appeared.length) flashPaths(appeared);
   }
 
   async function trashSelected() {
@@ -1354,6 +1394,7 @@
     const created = await run(() => createFolder(path, "New folder"));
     if (created) {
       await refresh([created]);
+      flashPaths([created]);
       renaming = created;
     }
   }
@@ -1364,6 +1405,7 @@
     const created = await run(() => createFile(path, name));
     if (created) {
       await refresh([created]);
+      flashPaths([created]);
       renaming = created;
     }
   }
@@ -1378,7 +1420,10 @@
     const trimmed = name.trim();
     if (!trimmed || trimmed === entry.name) return;
     const renamed = await run(() => renamePath(entry.path, trimmed));
-    if (renamed) await refresh([renamed]);
+    if (renamed) {
+      await refresh([renamed]);
+      flashPaths([renamed]);
+    }
   }
 
   /** What a transfer did: whether the user cancelled, and which items were queued. */
@@ -1621,7 +1666,10 @@
             : `Saved ${name}`),
       );
       dismissJob(job.id);
-      refresh(parentOf(made.path) === path ? [made.path] : []);
+      const inHere = parentOf(made.path) === path;
+      refresh(inHere ? [made.path] : []).then(() => {
+        if (inHere) flashPaths([made.path]);
+      });
       return;
     }
     const result = job.result as Copied | Moved | null;
@@ -1654,7 +1702,10 @@
       notify(`${verb} ${plural(created.length, "item")}`);
       dismissJob(job.id);
     }
-    refresh(dest === path ? created : []);
+    refresh(dest === path ? created : []).then(() => {
+      if (dest === path && created.length) flashPaths(created);
+      else if (entries.some((e) => e.path === dest)) flashPaths([dest]);
+    });
   }
 
   /** Pastes the shelf into the folder shown: what was cut moves, what was copied is copied. */
@@ -1718,6 +1769,7 @@
       notify("Could not put the files on the system clipboard", true),
     );
     await loadShelf();
+    if (mode === "copy") flashPaths(paths, "copy");
     notify(
       `Added ${plural(paths.length, "item")} to the shelf: ${mode === "cut" ? "move" : "copy"}`,
     );
@@ -2296,6 +2348,12 @@
     );
     if (!done) return;
     await Promise.all([refresh(), loadTagDefs()]);
+    if (done.on) {
+      flashPaths(
+        picked.map((e) => e.path),
+        "tag",
+      );
+    }
     const name = tagDefs.find((t) => t.id === id)?.name ?? "tag";
     const count = picked.length - done.skipped;
     const left = done.skipped ? ` (${plural(done.skipped, "item")} can't be tagged)` : "";
@@ -2339,6 +2397,7 @@
       const to = await renameMany(plan);
       notify(`Renamed ${plan.length} items`);
       await refresh(to);
+      flashPaths(to);
       return null;
     } catch (e) {
       await refresh();
@@ -4661,13 +4720,14 @@
               {expanded}
               depths={treeDepths}
               ontoggleexpand={toggleExpand}
+              {flashed}
             />
             {@render blank()}
           </div>
         {/if}
       </div>
       {#if settings.dualPane}
-        <div class="side" hidden={!showSide}>
+        <div class="side motion-slide-right" hidden={!showSide}>
           <SidePane
             bind:this={sidePane}
             path={settings.secondPath}
@@ -4975,9 +5035,20 @@
   {/if}
 
   {#if toast}
-    <div class="toast motion-pop" class:error={toast.error} role={toast.error ? "alert" : "status"}>
-      {toast.text}
-    </div>
+    {#key toast.id}
+      <div
+        class="toast motion-pop"
+        class:error={toast.error}
+        style:--toast-ms="{toast.ms}ms"
+        role={toast.error ? "alert" : "status"}
+      >
+        <span class="toast-icon" aria-hidden="true">
+          <Icon name={toast.error ? "alert" : "check"} size={14} stroke={2.2} />
+        </span>
+        <span class="toast-text">{toast.text}</span>
+        <span class="toast-bar" aria-hidden="true"></span>
+      </div>
+    {/key}
   {/if}
 </div>
 
@@ -5140,18 +5211,48 @@
     bottom: 44px;
     /* Over the comparison, so what went wrong with it is seen. */
     z-index: 60;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-sm);
     transform: translateX(-50%);
     max-width: 560px;
-    padding: 9px 14px;
+    padding: 9px 14px 11px;
     border-radius: var(--radius-lg);
     background: var(--text-primary);
     color: var(--bg-window);
     box-shadow: var(--shadow-popover);
     font-weight: var(--font-weight-medium);
+    overflow: hidden;
+  }
+
+  .toast-icon {
+    display: inline-flex;
+    flex: none;
+    color: var(--status-success);
+    animation: motion-pop-spring var(--duration-base) var(--ease-spring);
+  }
+
+  .toast.error .toast-icon {
+    color: inherit;
+  }
+
+  .toast-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background: color-mix(in srgb, var(--bg-window) 45%, transparent);
+    transform-origin: left;
+    animation: motion-toast-bar var(--toast-ms, 2500ms) linear forwards;
   }
 
   .toast.error {
     background: var(--bg-danger);
     color: var(--text-on-danger);
+  }
+
+  .toast.error .toast-bar {
+    background: color-mix(in srgb, var(--text-on-danger) 50%, transparent);
   }
 </style>

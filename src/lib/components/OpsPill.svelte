@@ -72,7 +72,7 @@
 {#if jobs.length}
   <div class="ops">
     <button
-      class="pill"
+      class="pill motion-pop"
       class:busy={!!current}
       onclick={() => (open = !open)}
       aria-expanded={open}
@@ -92,9 +92,21 @@
     {#if open}
       <div class="panel motion-pop" role="dialog" aria-label="Operations">
         {#each jobs as job (job.id)}
-          <div class="row" class:failed={job.state === "failed"}>
+          <div
+            class="row"
+            class:running={job.state === "running"}
+            class:done={job.state === "done"}
+            class:failed={job.state === "failed"}
+          >
             <div class="main">
-              <span class="label">{job.label}</span>
+              <span class="label">
+                {#if job.state === "done"}
+                  <span class="done-icon" aria-hidden="true">
+                    <Icon name="check" size={13} stroke={2.4} />
+                  </span>
+                {/if}
+                {job.label}
+              </span>
               {#if active(job)}
                 <span class="detail">{detail(job)}</span>
               {:else}
@@ -153,17 +165,36 @@
   .pill:hover {
     background: var(--bg-hover);
   }
+  .pill:active {
+    transform: scale(var(--press-scale));
+  }
 
   .meter {
+    position: relative;
     flex: none;
     width: 28px;
     height: 4px;
     border-radius: var(--radius-full);
+    overflow: hidden;
     background: linear-gradient(
       to right,
       var(--accent-default) var(--p),
       var(--border-strong) var(--p)
     );
+  }
+
+  .pill.busy .meter::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 50%;
+    background: linear-gradient(
+      to right,
+      transparent,
+      color-mix(in srgb, var(--text-on-accent) 45%, transparent),
+      transparent
+    );
+    animation: motion-shimmer 1.3s var(--ease-standard) infinite;
   }
 
   .text {
@@ -212,6 +243,9 @@
   }
 
   .label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -220,10 +254,20 @@
     font-weight: var(--font-weight-medium);
   }
 
+  .done-icon {
+    display: inline-flex;
+    flex: none;
+    color: var(--status-success);
+    animation: motion-pop-spring var(--duration-base) var(--ease-spring);
+  }
+
   .detail {
     color: var(--text-secondary);
     font-size: var(--font-size-caption);
     font-variant-numeric: tabular-nums;
+  }
+  .done .detail {
+    color: var(--status-success);
   }
   .failed .detail {
     color: var(--status-danger);
@@ -236,11 +280,26 @@
     overflow: hidden;
   }
   .fill {
+    position: relative;
     width: 100%;
     height: 100%;
     background: var(--accent-default);
     transform-origin: left;
+    overflow: hidden;
     transition: transform var(--duration-base) var(--ease-standard);
+  }
+  .row.running .fill::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 45%;
+    background: linear-gradient(
+      to right,
+      transparent,
+      color-mix(in srgb, var(--text-on-accent) 40%, transparent),
+      transparent
+    );
+    animation: motion-shimmer 1.4s var(--ease-standard) infinite;
   }
 
   .actions {

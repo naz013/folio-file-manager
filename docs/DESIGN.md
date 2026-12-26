@@ -120,20 +120,29 @@ without any CSS of its own.
 ## Motion
 
 Motion tells you what changed; it is never a wait. Tokens (`tokens.css`): `--duration-fast`
-120 ms, `--duration-base` 200 ms, `--duration-slow` 320 ms; `--ease-standard` for things that
-change in place, `--ease-emphasized` for things that arrive; `--motion-shift` (6 px) and
-`--motion-scale` (0.97) for how far an arriving thing travels. No component hard-codes a timing.
+120 ms, `--duration-base` 200 ms, `--duration-slow` 320 ms, `--duration-flash` 700 ms;
+`--ease-standard` for things that change in place, `--ease-emphasized` for things that arrive,
+`--ease-spring` for snappy action confirmations; `--motion-shift` (6 px), `--motion-slide`
+(12 px), and `--motion-scale` (0.97) for how far an arriving thing travels. No component
+hard-codes a timing.
 
-| What                                    | Motion                                          |
-| --------------------------------------- | ----------------------------------------------- |
-| Dialog scrim, `.backdrop`               | fade, base                                      |
-| Dialog (`.backdrop > [role=dialog]`)    | fade + scale + rise, base, emphasized           |
-| Menus (`[role=menu]`)                   | fade + scale + drop, fast, emphasized           |
-| Toast, operations panel (`.motion-pop`) | as a dialog                                     |
-| Tab opening (`.motion-fade`)            | fade; tabs reorder and close with a glide, fast |
-| Selection, hover and switches           | colour fades, fast                              |
-| Grid and list switch                    | the list fades in once, base                    |
-| Progress bar                            | `scaleX`, base                                  |
+| What                                           | Motion                                              |
+| ---------------------------------------------- | --------------------------------------------------- |
+| Dialog scrim, `.backdrop`                      | fade, base                                          |
+| Dialog (`.backdrop > [role=dialog]`)           | fade + scale + rise, base, emphasized               |
+| Menus (`[role=menu]`)                          | fade + scale + drop, fast, emphasized               |
+| Toast, operations panel, shelf (`.motion-pop`) | as a dialog; toast includes icon spring & timer bar |
+| Inspector & Dual Pane (`.motion-slide-right`)  | fade + slide from right, base, emphasized           |
+| Tab opening (`.motion-fade`)                   | fade; tabs reorder and close with a glide, fast     |
+| Selection, hover, cut, and switches            | colour / opacity fades, fast                        |
+| View switcher pill                             | slides across options, base, emphasized             |
+| Grid and list switch                           | the list fades in once, base                        |
+| Folder navigation (back / forward / open)      | directional micro-slide + fade, fast, emphasized    |
+| File actions (create, paste, rename, undo)     | brief accent highlight pulse, flash                 |
+| Copy & tag actions                             | brief scale+ring / tag-dot pop-in, base, spring     |
+| Shelf badge on add                             | spring bump, base                                   |
+| Drop targets (folders, sidebar, crumbs)        | accent outline + tint + subtle lift, fast           |
+| Progress bar                                   | `scaleX`, base, with subtle sheen while running     |
 
 - Only `opacity`, `scale`, `translate` and `transform` animate, so nothing re-lays-out.
 - Things only animate **in**; leaving is instant. Closing and keyboard actions never wait, and an

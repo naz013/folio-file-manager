@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { bump } from "$lib/animate";
   import { parentOf, type ShelfItem } from "$lib/api/fs";
   import { formatSize } from "$lib/format";
   import { hintFor } from "$lib/shortcuts";
@@ -48,6 +49,18 @@
 
   /** A press on a row that moves far enough pulls the item out as a drag. */
   let press: { x: number; y: number; item: ShelfItem } | null = null;
+  let bubbleEl = $state<HTMLElement>();
+  let countEl = $state<HTMLElement>();
+  let prevCount = 0;
+
+  $effect(() => {
+    const n = items.length;
+    if (n > prevCount && prevCount > 0) {
+      if (bubbleEl) bump(bubbleEl);
+      if (countEl) bump(countEl);
+    }
+    prevCount = n;
+  });
 
   function down(e: PointerEvent, item: ShelfItem) {
     // A press on a button is a click, not the start of a drag.
@@ -71,10 +84,12 @@
 <svelte:window onpointermove={move} onpointerup={() => (press = null)} />
 
 {#if open}
-  <section class="panel" aria-label="Clipboard shelf">
+  <section class="panel motion-pop" aria-label="Clipboard shelf">
     <header>
       <strong>Shelf</strong>
-      <span class="count">{items.length} {items.length === 1 ? "item" : "items"}</span>
+      <span class="count" bind:this={countEl}
+        >{items.length} {items.length === 1 ? "item" : "items"}</span
+      >
       <span class="grow"></span>
       <button
         class="primary"
@@ -173,12 +188,12 @@
   </section>
 {:else if items.length}
   <button
-    class="fab"
+    class="fab motion-pop"
     onclick={ontoggle}
     aria-label="Open the clipboard shelf ({items.length} {items.length === 1 ? 'item' : 'items'})"
   >
     Shelf
-    <span class="bubble">{items.length}</span>
+    <span class="bubble" bind:this={bubbleEl}>{items.length}</span>
   </button>
 {/if}
 
@@ -214,9 +229,11 @@
     box-shadow:
       inset 0 0 0 999px var(--bg-pressed),
       var(--shadow-popover);
+    transform: scale(var(--press-scale));
   }
 
   .bubble {
+    display: inline-block;
     min-width: 20px;
     padding: 0 var(--space-xs);
     border-radius: 999px;
@@ -224,6 +241,7 @@
     color: var(--text-on-accent);
     font-size: var(--font-size-caption);
     text-align: center;
+    font-variant-numeric: tabular-nums;
   }
 
   .panel {
@@ -251,8 +269,10 @@
   }
 
   .count {
+    display: inline-block;
     color: var(--text-secondary);
     font-size: var(--font-size-caption);
+    font-variant-numeric: tabular-nums;
   }
 
   header button,
@@ -305,6 +325,7 @@
     gap: var(--space-sm);
     padding: var(--space-2xs) var(--space-sm);
     border-radius: var(--radius-md);
+    transition: background-color var(--duration-fast) var(--ease-standard);
   }
 
   .row:hover {

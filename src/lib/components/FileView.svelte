@@ -21,7 +21,7 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from "svelte";
   import type { Entry, GitFileStatus } from "$lib/api/fs";
-  import { fadeIn } from "$lib/animate";
+  import { fadeIn, slideFade, type FlashKind, type NavDirection } from "$lib/animate";
   import { formatDate, formatSize } from "$lib/format";
   import {
     GROUP_HEADER_H,
@@ -95,6 +95,7 @@
     expanded,
     depths,
     ontoggleexpand,
+    flashed,
   }: {
     /** The item the keyboard is on (an index into `entries`), for screen readers; -1 for none. */
     cursorIndex?: number;
@@ -114,6 +115,8 @@
     depths?: Record<string, number>;
     /** Toggles inline expansion of a folder in List view. */
     ontoggleexpand?: (entry: Entry) => void;
+    /** Paths currently showing a transient action confirmation (create, paste, rename, copy, tag). */
+    flashed?: ReadonlyMap<string, FlashKind>;
     /** The selection a rubber band drawn over the empty space gives: these paths. */
     onband: (paths: string[]) => void;
     /** What the list is ordered by, shown on the column headers. */
@@ -178,6 +181,13 @@
     if (was === null || was === grid) return;
     if (canvas && animatesList(entries.length, reducedMotion())) fadeIn(canvas);
   });
+
+  /** Plays a brief directional slide-fade on the canvas after a folder navigation. */
+  export function animateNav(direction: NavDirection) {
+    if (canvas && animatesList(entries.length, reducedMotion())) {
+      slideFade(canvas, direction);
+    }
+  }
   // ---- The size of the grid's tiles ----
   //
   // `live` follows a pinch or a key as it happens; the pictures are asked for at the size it had
@@ -884,6 +894,7 @@
       {@const selected = selection.has(entry.path)}
       {@const git = gitStatus?.[entry.name]}
       {@const depth = !grid && treeEnabled ? (depths?.[entry.path] ?? 0) : 0}
+      {@const flashKind = flashed?.get(entry.path)}
       <!-- Keyboard navigation for items is handled at window level in +page.svelte. -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <div
@@ -895,6 +906,9 @@
         class:broken-link={entry.isBroken}
         class:drop={dropTarget === entry.path}
         class:springing={springPath === entry.path}
+        class:flash-accent={flashKind === "accent"}
+        class:flash-copy={flashKind === "copy"}
+        class:flash-tag={flashKind === "tag"}
         style="{positionAt(top, col)};--spring-ms:{springMs}ms{depth
           ? `;--tree-depth:${depth}`
           : ''}"
@@ -1076,6 +1090,7 @@
   .tile,
   .row {
     position: absolute;
+    transition: opacity var(--duration-fast) var(--ease-standard);
   }
 
   .group-head {
@@ -1146,6 +1161,10 @@
     border-radius: 50%;
   }
 
+  .flash-tag .dots i {
+    animation: motion-pop-spring var(--duration-base) var(--ease-spring);
+  }
+
   .git-ignored:not(.selected) {
     opacity: 0.55;
   }
@@ -1199,7 +1218,10 @@
     width: var(--thumb-w, 112px);
     height: var(--thumb-h, 88px);
     border-radius: 10px;
-    transition: transform var(--duration-fast) var(--ease-standard);
+    transition:
+      transform var(--duration-fast) var(--ease-standard),
+      background-color var(--duration-fast) var(--ease-standard),
+      box-shadow var(--duration-fast) var(--ease-standard);
   }
 
   .tile:hover:not(.selected) .thumb {
@@ -1211,13 +1233,23 @@
     transform: scale(var(--tile-press-scale));
   }
 
-  .tile.selected .thumb,
-  .tile.drop .thumb {
+  .tile.selected .thumb {
     background: var(--bg-hover);
   }
 
   .tile.drop .thumb {
+    background: var(--accent-subtle);
     outline: 2px solid var(--accent-default);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-default) 20%, transparent);
+    transform: scale(1.03);
+  }
+
+  .tile.flash-accent .thumb {
+    animation: motion-flash var(--duration-flash) var(--ease-standard);
+  }
+
+  .tile.flash-copy .thumb {
+    animation: motion-flash-copy var(--duration-base) var(--ease-spring);
   }
 
   .tile .name {
@@ -1358,8 +1390,18 @@
   }
 
   .row.drop {
+    background: var(--accent-subtle);
     outline: 2px solid var(--accent-default);
     outline-offset: -2px;
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent-default) 18%, transparent);
+  }
+
+  .row.flash-accent {
+    animation: motion-flash var(--duration-flash) var(--ease-standard);
+  }
+
+  .row.flash-copy {
+    animation: motion-flash-copy var(--duration-base) var(--ease-spring);
   }
 
   .row.selected {

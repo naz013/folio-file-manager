@@ -572,8 +572,16 @@
   }
 
   .item.drop {
+    background: var(--accent-subtle);
     outline: 2px solid var(--accent-default);
     outline-offset: -2px;
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent-default) 18%, transparent);
+  }
+
+  .bin .item.drop {
+    background: color-mix(in srgb, var(--status-danger) 14%, transparent);
+    outline-color: var(--status-danger);
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--status-danger) 18%, transparent);
   }
 
   .drive-row {
