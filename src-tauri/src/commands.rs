@@ -1561,7 +1561,7 @@ pub async fn measure_dir(
             if auto && let Some(why) = scan::unasked_skip(&dir) {
                 return Some(Measured::skip(why));
             }
-            scan::measure(&dir, &flag)
+            scan::measure(&dir, &flag, auto)
         })
         .await;
     app.state::<Measuring>().done(id);

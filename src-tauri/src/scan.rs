@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use jwalk::WalkDirGeneric;
+use jwalk::{Parallelism, WalkDirGeneric};
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{DebounceEventResult, Debouncer, new_debouncer};
 use rusqlite::{Connection, params};
@@ -1089,31 +1089,44 @@ fn add_above(
 /// Counts what is in `root` and below it, straight from the disk and without the cache, for
 /// a folder the user is looking at. Links are not followed and what can't be read is
 /// skipped. A folder whose content is only in the cloud is counted as a folder but not
-/// entered: listing it would make the sync provider fetch it. `None` if `cancel` was set
-/// before it finished.
-pub fn measure(root: &Path, cancel: &AtomicBool) -> Option<Measured> {
+/// entered: listing it would make the sync provider fetch it. Unasked background counts
+/// (`auto`) run serially on the caller's thread so they never spin up the full CPU pool.
+/// Returns `None` if `cancel` was set before it finished.
+pub fn measure(root: &Path, cancel: &Arc<AtomicBool>, auto: bool) -> Option<Measured> {
     let mut out = Measured {
         bytes: 0,
         files: 0,
         folders: 0,
         skipped: None,
     };
-    let walker = WalkDirGeneric::<((), Option<u64>)>::new(root)
+    let stop = Arc::clone(cancel);
+    let mut walker = WalkDirGeneric::<((), Option<u64>)>::new(root)
         .skip_hidden(false)
-        .follow_links(false)
-        .process_read_dir(|_, _, (), children| {
-            for child in children.iter_mut().flatten() {
-                if child.file_type().is_file() {
-                    child.client_state = child.metadata().ok().map(|m| m.len());
-                } else if child.file_type().is_dir()
-                    && child
-                        .metadata()
-                        .is_ok_and(|m| crate::cleanup::cloud_only_attributes(&m))
-                {
-                    child.read_children = None;
-                }
+        .follow_links(false);
+    if auto {
+        walker = walker.parallelism(Parallelism::Serial);
+    }
+    let walker = walker.process_read_dir(move |_, _, (), children| {
+        if stop.load(Ordering::Relaxed) {
+            children.clear();
+            return;
+        }
+        for child in children.iter_mut().flatten() {
+            if stop.load(Ordering::Relaxed) {
+                child.read_children = None;
+                continue;
             }
-        });
+            if child.file_type().is_file() {
+                child.client_state = child.metadata().ok().map(|m| m.len());
+            } else if child.file_type().is_dir()
+                && child
+                    .metadata()
+                    .is_ok_and(|m| crate::cleanup::cloud_only_attributes(&m))
+            {
+                child.read_children = None;
+            }
+        }
+    });
     for entry in walker {
         if cancel.load(Ordering::Relaxed) {
             return None;
@@ -1126,6 +1139,9 @@ pub fn measure(root: &Path, cancel: &AtomicBool) -> Option<Measured> {
             out.files += 1;
             out.bytes += entry.client_state.unwrap_or(0);
         }
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return None;
     }
     Some(out)
 }
@@ -1399,7 +1415,7 @@ mod tests {
     #[test]
     fn measure_counts_everything_below_the_folder() {
         let dir = sample();
-        let got = measure(dir.path(), &AtomicBool::new(false)).unwrap();
+        let got = measure(dir.path(), &Arc::new(AtomicBool::new(false)), false).unwrap();
         assert_eq!(got.files, 5);
         assert_eq!(got.folders, 3);
         assert_eq!(got.bytes, 10 + 100 + 1_000 + BIG_MIN + 5);
@@ -1410,9 +1426,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write(&dir.path().join("a/one.bin"), 30);
         write(&dir.path().join("b/c/two.bin"), 70);
-        let got = measure(dir.path(), &AtomicBool::new(false)).unwrap();
+        let got = measure(dir.path(), &Arc::new(AtomicBool::new(false)), false).unwrap();
         assert_eq!((got.bytes, got.files, got.folders), (100, 2, 3));
         assert_eq!(got.skipped, None);
+        let auto = measure(dir.path(), &Arc::new(AtomicBool::new(false)), true).unwrap();
+        assert_eq!(auto, got);
     }
 
     #[test]
@@ -1451,12 +1469,12 @@ mod tests {
         use windows::core::HSTRING;
 
         let dir = sample();
-        let before = measure(dir.path(), &AtomicBool::new(false)).unwrap();
+        let before = measure(dir.path(), &Arc::new(AtomicBool::new(false)), false).unwrap();
         let sub = dir.path().join("sub");
         // SAFETY: the path is an owned HSTRING that outlives the call.
         unsafe { SetFileAttributesW(&HSTRING::from(sub.as_os_str()), FILE_ATTRIBUTE_OFFLINE) }
             .unwrap();
-        let after = measure(dir.path(), &AtomicBool::new(false)).unwrap();
+        let after = measure(dir.path(), &Arc::new(AtomicBool::new(false)), false).unwrap();
         assert!(after.files < before.files, "{before:?} then {after:?}");
         assert!(after.bytes < before.bytes);
     }
@@ -1464,6 +1482,13 @@ mod tests {
     #[test]
     fn measure_stops_when_cancelled() {
         let dir = sample();
-        assert_eq!(measure(dir.path(), &AtomicBool::new(true)), None);
+        assert_eq!(
+            measure(dir.path(), &Arc::new(AtomicBool::new(true)), false),
+            None
+        );
+        assert_eq!(
+            measure(dir.path(), &Arc::new(AtomicBool::new(true)), true),
+            None
+        );
     }
 }

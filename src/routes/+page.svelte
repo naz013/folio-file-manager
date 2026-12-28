@@ -4242,8 +4242,16 @@
     const unlistenBlocked = onCloseBlocked(() =>
       notify("Operations are still running. Wait for them, or cancel them, before closing.", true),
     );
+    // When a directory changes while the window is hidden/minimized, remember it and refresh
+    // once the window returns to the front instead of doing background work while collapsed.
+    let dirtyDir: string | null = null;
     const unlisten = onDirChanged((changed) => {
-      if (changed === path && !renaming) refresh();
+      if (changed !== path || renaming) return;
+      if (document.hidden) {
+        dirtyDir = changed;
+        return;
+      }
+      refresh();
     });
     // Flush pending tab changes before any close (button, Ctrl+W, Alt+F4, taskbar).
     const unlistenClose = getCurrentWindow().onCloseRequested(() => persistTabs());
@@ -4299,10 +4307,19 @@
     const onFocus = () => loadShelf();
     window.addEventListener("focus", onFocus);
     driveSpaceChanged();
-    const stopWindowFront = watchWindowFront(driveSpaceChanged, {
-      onNativeFocus: (handler) =>
-        getCurrentWindow().onFocusChanged(({ payload }) => handler(payload)),
-    });
+    const stopWindowFront = watchWindowFront(
+      () => {
+        driveSpaceChanged();
+        if (dirtyDir === path && !renaming) {
+          dirtyDir = null;
+          refresh();
+        }
+      },
+      {
+        onNativeFocus: (handler) =>
+          getCurrentWindow().onFocusChanged(({ payload }) => handler(payload)),
+      },
+    );
     homeDir().then(async (h) => {
       home = h;
       const saved = await windowTabs().catch(() => null);

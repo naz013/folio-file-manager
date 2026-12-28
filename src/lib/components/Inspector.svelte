@@ -161,20 +161,33 @@
   let opened = $state<{ path: string; m: Measured } | null>(null);
   /** Whether the open folder has been counted since it was shown or last changed. */
   let openedFresh = $state(false);
+  /** Whether the window is currently visible: hidden/minimized windows pause background counts. */
+  let pageVisible = $state(typeof document === "undefined" ? true : !document.hidden);
+
+  $effect(() => {
+    const sync = () => {
+      pageVisible = !document.hidden;
+    };
+    document.addEventListener("visibilitychange", sync);
+    return () => document.removeEventListener("visibilitychange", sync);
+  });
 
   // With nothing selected, the open folder is counted in the background like a selected one.
   // It waits a moment first, so passing through folders doesn't start a count in each, and
-  // it stops when the folder changes, something is selected, or the window shows another folder.
+  // it stops when the folder changes, something is selected, or the window is hidden.
   $effect(() => {
     const path = picked.length ? null : folder;
     // A change in what the folder holds counts it again.
     void entries.length;
-    if (!path) return;
+    if (!path || !pageVisible) return;
+    // A folder already skipped (too large, network, cloud-only) is not recounted on every change.
+    const prior = untrack(() => opened);
+    if (prior?.path === path && prior.m.skipped) return;
     // A folder already counted that merely changed waits longer: one that keeps changing
     // would otherwise be counted over and over.
     const delay = untrack(() => {
       openedFresh = false;
-      return opened?.path === path ? RECOUNT_MS : OPEN_SETTLE_MS;
+      return prior?.path === path ? RECOUNT_MS : OPEN_SETTLE_MS;
     });
     let current = true;
     let started = false;
